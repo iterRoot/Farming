@@ -5,13 +5,19 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using KamnttraApi.Core;
+using KamnttraApi.Modules.Integration.StoreWebhook;
 
 namespace KamnttraApi
 {
     public class MyDbContext : DbContext
     {
-        public MyDbContext(DbContextOptions<MyDbContext> options) : base(options)
+        // Told about saved changes the online store shows (items, store-warehouse stock) — see
+        // ERP/Module/Integration/StoreWebhook. Null where the context is built without DI.
+        private readonly StoreChangeSignal? _storeSignal;
+
+        public MyDbContext(DbContextOptions<MyDbContext> options, StoreChangeSignal? storeSignal = null) : base(options)
         {
+            _storeSignal = storeSignal;
         }
 
         // ── Journal-number lock ───────────────────────────────────────
@@ -54,10 +60,13 @@ namespace KamnttraApi
             DocumentTotalsGuard.Apply(this);      // refuses invoices whose total doesn't match their lines — Core/DocumentTotalsGuard.cs
             DocumentLedgerGuard.Apply(this);      // voids a deleted document's journal entry first — Core/DocumentLedgerGuard.cs
             GLBalanceSync.ApplyPendingDeltas(this);
+            var storeCodes = StoreChangeDetector.Collect(this, _storeSignal);   // read before the save resets entry states
             try
             {
                 ColumnLengthGuard.Apply(this);    // text longer than its column → 400, not a database error — Core/ColumnLengthGuard.cs
-                return base.SaveChanges(acceptAllChangesOnSuccess);
+                var saved = base.SaveChanges(acceptAllChangesOnSuccess);
+                _storeSignal?.Raise(storeCodes);  // only once the save went through
+                return saved;
             }
             finally { ReleaseJournalLock(); }
         }
@@ -67,10 +76,13 @@ namespace KamnttraApi
             DocumentTotalsGuard.Apply(this);
             DocumentLedgerGuard.Apply(this);
             GLBalanceSync.ApplyPendingDeltas(this);
+            var storeCodes = StoreChangeDetector.Collect(this, _storeSignal);
             try
             {
                 ColumnLengthGuard.Apply(this);
-                return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+                var saved = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+                _storeSignal?.Raise(storeCodes);
+                return saved;
             }
             finally { ReleaseJournalLock(); }
         }

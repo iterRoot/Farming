@@ -103,6 +103,10 @@ builder.Services.AddScoped<KamnttraApi.Modules.Financials.GLAccountDetermination
 builder.Services.AddHttpClient().ConfigureHttpClientDefaults(b => b.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { UseProxy = builder.Configuration.GetValue("ExchangeRates:UseProxy", true) }));
 builder.Services.AddScoped<KamnttraApi.Modules.Financials.ExchangeRate.ExchangeRateFetcher>();
 builder.Services.AddHostedService<KamnttraApi.Modules.Financials.ExchangeRate.ExchangeRateDailyJob>();
+// Signed "items changed" webhook to the online store (E-commerceBackend) — see ERP/Module/Integration/StoreWebhook.
+// Off until StoreWebhook:Url and StoreWebhook:Secret are both set.
+builder.Services.AddSingleton(new KamnttraApi.Modules.Integration.StoreWebhook.StoreChangeSignal(builder.Configuration["StoreWebhook:Warehouse"]));
+builder.Services.AddHostedService<KamnttraApi.Modules.Integration.StoreWebhook.StoreWebhookWorker>();
 builder.Services.AddInjection();
 builder.Services.AddDatabase();
 

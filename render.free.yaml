@@ -47,3 +47,13 @@ services:
       # An existing Manager is never changed by this.
       - key: Seed__ManagerPassword
         sync: false
+      # Online store webhook (ERP/Module/Integration/StoreWebhook): the store backend's
+      # https://<store>/api/webhooks/erp and the shared secret (= the store's ERP_WEBHOOK_SECRET).
+      # Leave either unset and no webhook is sent.
+      - key: StoreWebhook__Url
+        sync: false
+      - key: StoreWebhook__Secret
+        sync: false
+      # The warehouse the store sells from (= the store's ERP_WAREHOUSE); unset = every warehouse.
+      - key: StoreWebhook__Warehouse
+        sync: false
