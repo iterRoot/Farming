@@ -33,7 +33,7 @@ public class CompanyController : MyController
 	[HttpGet("Details")]
 	public IActionResult GetDetails()
 	{
-		var item = _repository.GetAll().OrderBy(x => x.Id).FirstOrDefault();
+		var item = ChosenCompany();
 		// Nothing saved yet → return an empty shell so the form still loads
 		return Ok(item == null ? new CompanyDetailsDto() : ToDto(item));
 	}
@@ -47,7 +47,7 @@ public class CompanyController : MyController
 		var name = (dto.Local?.CompanyName ?? "").Trim();
 		if (name.Length == 0) return BadRequest("Company Name is required.");
 
-		var item = _repository.GetAll().OrderBy(x => x.Id).FirstOrDefault();
+		var item = ChosenCompany();
 		var isNew = item == null;
 
 		// Renaming this company must not collide with another one.
@@ -64,6 +64,18 @@ public class CompanyController : MyController
 
 		_repository.Commit();
 		return Ok(ToDto(item));
+	}
+
+	// The company the user picked on Choose/Create Company. The frontend sends its id in the
+	// X-Company-Id header; with no header, or an id that no longer exists, the first company is used.
+	private Company? ChosenCompany()
+	{
+		if (Request.Headers.TryGetValue("X-Company-Id", out var raw) && int.TryParse(raw.ToString(), out var id))
+		{
+			var picked = _repository.GetSingle(e => e.Id == id);
+			if (picked != null) return picked;
+		}
+		return _repository.GetAll().OrderBy(x => x.Id).FirstOrDefault();
 	}
 
 	// Returns an error message when the name / short name already belongs to
