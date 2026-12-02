@@ -49,6 +49,11 @@ public class CompanyController : MyController
 
 		var item = _repository.GetAll().OrderBy(x => x.Id).FirstOrDefault();
 		var isNew = item == null;
+
+		// Renaming this company must not collide with another one.
+		var clash = DuplicateError(name, null, item?.Id ?? 0);
+		if (clash != null) return Conflict(clash);
+
 		if (isNew) item = new Company { Name = name, CreatedAt = DateTime.UtcNow, InActive = false };
 
 		ApplyDto(item!, dto);
@@ -59,6 +64,23 @@ public class CompanyController : MyController
 
 		_repository.Commit();
 		return Ok(ToDto(item));
+	}
+
+	// Returns an error message when the name / short name already belongs to
+	// another company (trimmed, case-insensitive), otherwise null.
+	// exceptId = the company being edited, so it never clashes with itself (0 = none).
+	private string? DuplicateError(string? name, string? shortName, int exceptId)
+	{
+		var n = (name ?? "").Trim().ToLower();
+		var s = (shortName ?? "").Trim().ToLower();
+
+		if (n.Length > 0 && _repository.Existed(c => c.Id != exceptId && c.Name.ToLower() == n))
+			return $"A company named '{name!.Trim()}' already exists.";
+
+		if (s.Length > 0 && _repository.Existed(c => c.Id != exceptId && c.ShortName != null && c.ShortName.ToLower() == s))
+			return $"Short name '{shortName!.Trim()}' is already used by another company.";
+
+		return null;
 	}
 
 	// ── mapping helpers ────────────────────────────────────────
@@ -206,6 +228,13 @@ public class CompanyController : MyController
 	[HttpPost]
 	public async Task<IActionResult> Insert([FromForm] CompanyInsertRequest request)
 	{
+		request.Name = (request.Name ?? "").Trim();
+		request.ShortName = string.IsNullOrWhiteSpace(request.ShortName) ? null : request.ShortName.Trim();
+		if (request.Name.Length == 0) return BadRequest("Company Name is required.");
+
+		var clash = DuplicateError(request.Name, request.ShortName, 0);
+		if (clash != null) return Conflict(clash);
+
 		var item = _mapper.Map<Company>(request);
 		// if (request.Logo is not null)
 		// {
@@ -227,6 +256,14 @@ public class CompanyController : MyController
 		{
 			return NotFound($"Item not found: {id}");
 		}
+
+		request.Name = (request.Name ?? "").Trim();
+		request.ShortName = string.IsNullOrWhiteSpace(request.ShortName) ? null : request.ShortName.Trim();
+		if (request.Name.Length == 0) return BadRequest("Company Name is required.");
+
+		var clash = DuplicateError(request.Name, request.ShortName, id);
+		if (clash != null) return Conflict(clash);
+
 		_mapper.Map(request, item);
 		// if (request.Logo != null)
 		// {
