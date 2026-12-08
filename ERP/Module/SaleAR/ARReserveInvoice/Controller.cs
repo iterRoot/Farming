@@ -1,11 +1,9 @@
 using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using KamnttraApi;
 using KamnttraApi.Core;
 using KamnttraApi.Modules.Administration.ApprovalRequest;
 using KamnttraApi.Modules.Inventory.ItemsMaster;
-using KamnttraApi.Modules.Financials.JournalEntry;
 using KamnttraApi.Services;
 using QuestPDF.Fluent;
 

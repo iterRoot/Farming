@@ -1,0 +1,8 @@
+root = true
+
+[*.cs]
+# Dead-code checks (see README.md, "Keeping dead code out"): unused usings, unused private members,
+# and private members that are set but never read. Suggestions only, so the build is unaffected.
+dotnet_diagnostic.IDE0005.severity = suggestion
+dotnet_diagnostic.IDE0051.severity = suggestion
+dotnet_diagnostic.IDE0052.severity = suggestion

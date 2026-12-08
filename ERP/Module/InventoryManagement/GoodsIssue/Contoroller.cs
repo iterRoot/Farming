@@ -1,15 +1,13 @@
 using AutoMapper;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using KamnttraApi.Core;
 using KamnttraApi.Services;
-using KamnttraApi;
 using KamnttraApi.Modules.InventoryManagement.InventoryJournal;
 
 // ✅ Aliases — avoids namespace/class name conflict
 using ItemsMasterEntity = KamnttraApi.Modules.Inventory.ItemsMaster.ItemsMaster;
-using BPEntity          = KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster.BusinessPartnersMaster;
+using BPEntity = KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster.BusinessPartnersMaster;
 
 namespace KamnttraApi.Modules.Inventory.GoodsIssue;
 

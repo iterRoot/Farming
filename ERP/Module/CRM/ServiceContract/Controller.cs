@@ -1,7 +1,6 @@
 using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
-using KamnttraApi.Core;
-using BPEntity   = KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster.BusinessPartnersMaster;
+using BPEntity = KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster.BusinessPartnersMaster;
 using ItemEntity = KamnttraApi.Modules.Inventory.ItemsMaster.ItemsMaster;
 
 namespace KamnttraApi.Modules.CRM.ServiceContract;

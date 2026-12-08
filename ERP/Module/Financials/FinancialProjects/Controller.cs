@@ -1,13 +1,9 @@
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using KamnttraApi.Core;
-using Microsoft.EntityFrameworkCore;
-using JournalEntryDoc  = KamnttraApi.Modules.Financials.JournalEntry.JournalEntry;
+using JournalEntryDoc = KamnttraApi.Modules.Financials.JournalEntry.JournalEntry;
 using JournalEntryLine = KamnttraApi.Modules.Financials.JournalEntry.JournalEntryLine;
-using BudgetDoc        = KamnttraApi.Modules.Financials.Budget.Budget;
-using BudgetLineDoc    = KamnttraApi.Modules.Financials.Budget.BudgetLine;
-using CoaEntity        = KamnttraApi.Modules.Financials.ChartOfAccounts.ChartOfAccounts;
-using PmProject        = KamnttraApi.Modules.ProjectManagement.Project.Project;
+using BudgetLineDoc = KamnttraApi.Modules.Financials.Budget.BudgetLine;
+using PmProject = KamnttraApi.Modules.ProjectManagement.Project.Project;
 
 namespace KamnttraApi.Modules.Financials.FinancialProjects;
 

@@ -1,7 +1,5 @@
 using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using KamnttraApi.Core;
 using WarehouseEntity = KamnttraApi.Modules.Sale.Warehouse.Warehouse;
 
 namespace KamnttraApi.Modules.InventoryManagement.BinLocation;

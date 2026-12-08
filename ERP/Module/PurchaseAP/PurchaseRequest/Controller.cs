@@ -1,12 +1,10 @@
 using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using KamnttraApi;
 using KamnttraApi.Core;
 using KamnttraApi.Modules.Administration.ApprovalRequest;
 using KamnttraApi.Modules.Inventory.ItemsMaster;
 using KamnttraApi.Modules.Administration.DocumentNumberRange;
-using KamnttraApi.Services;
 using BPEntity = KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster.BusinessPartnersMaster;
 
 namespace KamnttraApi.Modules.PurchaseAP.PurchaseRequest;

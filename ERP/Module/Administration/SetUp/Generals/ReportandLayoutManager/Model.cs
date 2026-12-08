@@ -117,10 +117,3 @@ public class PreviewHtmlRequest
     public string? HtmlTemplate { get; set; }
 }
 
-// For the print/run dialog
-public class RunReportRequest
-{
-    public int     ReportLayoutId { get; set; }
-    public string  OutputFormat   { get; set; } = "PDF";
-    public Dictionary<string, string> ParamValues { get; set; } = new();
-}

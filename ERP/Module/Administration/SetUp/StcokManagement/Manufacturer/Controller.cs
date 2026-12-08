@@ -4,7 +4,6 @@
 // Controller.cs
 // ═══════════════════════════════════════════════════════════════
 using AutoMapper;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace KamnttraApi.Modules.Inventory.Manufacturers;

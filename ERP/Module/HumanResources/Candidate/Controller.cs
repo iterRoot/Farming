@@ -1,8 +1,7 @@
 using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
-using KamnttraApi.Core;
 using JobPostingEntity = KamnttraApi.Modules.HumanResources.JobPosting.JobPosting;
-using EmployeeEntity   = KamnttraApi.Modules.HumanResources.EmployeeMaster.EmployeeMaster;
+using EmployeeEntity = KamnttraApi.Modules.HumanResources.EmployeeMaster.EmployeeMaster;
 
 namespace KamnttraApi.Modules.HumanResources.Candidate;
 

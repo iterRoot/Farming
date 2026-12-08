@@ -1,12 +1,10 @@
 using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using KamnttraApi;
-using KamnttraApi.Core;
-using SO           = KamnttraApi.Modules.SaleAR.SaleOrder.SaleOrder;
-using ReserveInv   = KamnttraApi.Modules.SaleAR.ARReserveInvoice.ARReserveInvoice;
-using ProdOrder    = KamnttraApi.Modules.InventoryManagement.ProductionOrder.ProductionOrder;
-using TransferReq  = KamnttraApi.Modules.Inventory.StockTransferRequest.StockTransferRequest;
+using SO = KamnttraApi.Modules.SaleAR.SaleOrder.SaleOrder;
+using ReserveInv = KamnttraApi.Modules.SaleAR.ARReserveInvoice.ARReserveInvoice;
+using ProdOrder = KamnttraApi.Modules.InventoryManagement.ProductionOrder.ProductionOrder;
+using TransferReq = KamnttraApi.Modules.Inventory.StockTransferRequest.StockTransferRequest;
 using WarehouseEntity = KamnttraApi.Modules.Sale.Warehouse.Warehouse;
 
 namespace KamnttraApi.Modules.InventoryManagement.PickAndPack;

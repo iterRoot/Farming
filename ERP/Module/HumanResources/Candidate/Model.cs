@@ -1,10 +1,5 @@
 namespace KamnttraApi.Modules.HumanResources.Candidate;
 
-public static class CandidateOptions
-{
-    public static readonly string[] Stages = { "Applied", "Screening", "Interviewing", "Offered", "Hired", "Rejected" };
-}
-
 public class CandidateResponse
 {
     public int      Id              { get; set; }

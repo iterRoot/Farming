@@ -1,7 +1,6 @@
 using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using KamnttraApi;
 using KamnttraApi.Modules.InventoryManagement.InventoryJournal;
 using InventoryBalanceRow = KamnttraApi.Modules.Sale.Inventory.Inventory;
 

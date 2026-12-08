@@ -1,10 +1,9 @@
 using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using KamnttraApi.Core;
-using BPEntity        = KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster.BusinessPartnersMaster;
+using BPEntity = KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster.BusinessPartnersMaster;
 using ARInvoiceEntity = KamnttraApi.Modules.SaleAR.ARInvoice.ARInvoice;
-using IPayInvoice     = KamnttraApi.Modules.Banking.IncomingPayment.IncomingPaymentInvoice;
+using IPayInvoice = KamnttraApi.Modules.Banking.IncomingPayment.IncomingPaymentInvoice;
 using DunningTermEntity = KamnttraApi.Modules.SaleAR.DunningTerm.DunningTerm;
 
 namespace KamnttraApi.Modules.SaleAR.Dunning;

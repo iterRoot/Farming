@@ -1,10 +1,8 @@
 using KamnttraApi.Core;
 using AutoMapper;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using System.Diagnostics;
-using System.Net;
 
 namespace KamnttraApi.Modules.Administration.SAPLinks;
 

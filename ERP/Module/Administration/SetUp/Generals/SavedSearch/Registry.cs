@@ -1,6 +1,5 @@
-using KamnttraApi.Core;
 using ItemEntity = KamnttraApi.Modules.Inventory.ItemsMaster.ItemsMaster;
-using BPEntity   = KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster.BusinessPartnersMaster;
+using BPEntity = KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster.BusinessPartnersMaster;
 
 namespace KamnttraApi.Modules.Administration.SetUp.Generals.SavedSearch;
 

@@ -1,6 +1,5 @@
 using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
-using KamnttraApi.Core;
 
 namespace KamnttraApi.Modules.CRM.KnowledgeBase;
 

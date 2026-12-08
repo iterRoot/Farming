@@ -1,15 +1,13 @@
 using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using KamnttraApi;
-using KamnttraApi.Core;
-using ARInvoiceEntity     = KamnttraApi.Modules.SaleAR.ARInvoice.ARInvoice;
-using ARCreditNoteEntity  = KamnttraApi.Modules.SaleAR.ARCreditNote.ARCreditNote;
-using APInvoiceEntity     = KamnttraApi.Modules.PurchaseAP.APInvoice.APInvoice;
-using APCreditNoteEntity  = KamnttraApi.Modules.PurchaseAP.APCreditNote.APCreditNote;
+using ARInvoiceEntity = KamnttraApi.Modules.SaleAR.ARInvoice.ARInvoice;
+using ARCreditNoteEntity = KamnttraApi.Modules.SaleAR.ARCreditNote.ARCreditNote;
+using APInvoiceEntity = KamnttraApi.Modules.PurchaseAP.APInvoice.APInvoice;
+using APCreditNoteEntity = KamnttraApi.Modules.PurchaseAP.APCreditNote.APCreditNote;
 using IncomingPaymentEntity = KamnttraApi.Modules.Banking.IncomingPayment.IncomingPayment;
 using OutgoingPaymentEntity = KamnttraApi.Modules.Banking.OutgoingPayment.OutgoingPayment;
-using BPEntity            = KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster.BusinessPartnersMaster;
+using BPEntity = KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster.BusinessPartnersMaster;
 
 namespace KamnttraApi.Modules.Financials.IternalReconciliations;
 

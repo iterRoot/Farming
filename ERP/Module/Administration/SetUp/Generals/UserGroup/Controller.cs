@@ -1,10 +1,7 @@
 
 using AutoMapper;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using KamnttraApi.Core;
-
-using KamnttraApi;
 
 namespace KamnttraApi.Modules.Administration.SetUp.UserGroup;
 public class UserGroupController : MyController

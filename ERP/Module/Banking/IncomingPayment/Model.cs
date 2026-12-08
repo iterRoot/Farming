@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-
 namespace KamnttraApi.Modules.Banking.IncomingPayment;
 
 // ═══════════════════════════════════════════════════════════════════
@@ -122,21 +119,6 @@ public class IncomingPaymentUpdateRequest
     public List<IncomingPaymentInvoiceRequest> Invoices { get; set; } = new();
 }
 
-// ═══════════════════════════════════════════════════════════════════
-// HELPER: Get Open Invoices for Customer
-// ═══════════════════════════════════════════════════════════════════
-public class OpenInvoiceResponse
-{
-    public int InvoiceId { get; set; }
-    public string DocNum { get; set; } = null!;
-    public DateTime DocDate { get; set; }
-    public DateTime DueDate { get; set; }
-    public decimal DocTotal { get; set; }
-    public decimal PaidToDate { get; set; }
-    public decimal Balance { get; set; }
-    public int DaysOverdue { get; set; }
-    public string? Status { get; set; }
-}
 public class CheckStatusRequest
 {
     public string Status { get; set; } = null!;

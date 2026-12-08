@@ -1,12 +1,11 @@
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using KamnttraApi.Core;
-using ARInvoiceEntity      = KamnttraApi.Modules.SaleAR.ARInvoice.ARInvoice;
-using DeliveryEntity       = KamnttraApi.Modules.SaleAR.Delivery.Delivery;
-using SaleOrderEntity      = KamnttraApi.Modules.SaleAR.SaleOrder.SaleOrder;
+using ARInvoiceEntity = KamnttraApi.Modules.SaleAR.ARInvoice.ARInvoice;
+using DeliveryEntity = KamnttraApi.Modules.SaleAR.Delivery.Delivery;
+using SaleOrderEntity = KamnttraApi.Modules.SaleAR.SaleOrder.SaleOrder;
 using IncomingPaymentEntity = KamnttraApi.Modules.Banking.IncomingPayment.IncomingPayment;
-using OpportunityEntity     = KamnttraApi.Modules.CRM.Opportunity.Opportunity;
+using OpportunityEntity = KamnttraApi.Modules.CRM.Opportunity.Opportunity;
 
 namespace KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster;
 

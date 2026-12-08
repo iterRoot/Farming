@@ -1,11 +1,10 @@
 using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using KamnttraApi.Core;
-using JournalEntryDoc  = KamnttraApi.Modules.Financials.JournalEntry.JournalEntry;
+using JournalEntryDoc = KamnttraApi.Modules.Financials.JournalEntry.JournalEntry;
 using JournalEntryLine = KamnttraApi.Modules.Financials.JournalEntry.JournalEntryLine;
 using JournalEntryNumberService = KamnttraApi.Modules.Financials.JournalEntry.JournalEntryNumberService;
-using CoaEntity           = KamnttraApi.Modules.Financials.ChartOfAccounts.ChartOfAccounts;
+using CoaEntity = KamnttraApi.Modules.Financials.ChartOfAccounts.ChartOfAccounts;
 using PostingPeriodEntity = KamnttraApi.Modules.Administration.PostingPeriods.PostingPeriod;
 
 namespace KamnttraApi.Modules.Financials.FixedAssets.DepreciationRun;

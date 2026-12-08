@@ -1,7 +1,6 @@
 using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using KamnttraApi.Core;
 using ItemEntity = KamnttraApi.Modules.Inventory.ItemsMaster.ItemsMaster;
 using WarehouseEntity = KamnttraApi.Modules.Sale.Warehouse.Warehouse;
 using ProdOrder = KamnttraApi.Modules.InventoryManagement.ProductionOrder.ProductionOrder;

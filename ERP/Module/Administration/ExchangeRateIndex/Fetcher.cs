@@ -1,7 +1,5 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using KamnttraApi.Core;
 using Microsoft.EntityFrameworkCore;
 using CurrencyMaster = KamnttraApi.Modules.Administration.SetUp.Currencies.Currencies;
 

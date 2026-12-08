@@ -1,5 +1,4 @@
 using AutoMapper;
-using KamnttraApi.Modules.Financials.ChartOfAccounts;
 
 namespace KamnttraApi.Modules.Financials.EditChartOfAccounts;
 

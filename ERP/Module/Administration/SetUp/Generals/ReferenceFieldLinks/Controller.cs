@@ -1,8 +1,5 @@
 using AutoMapper;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using System.Text.Json;
 
 namespace KamnttraApi.Modules.Administration.ReferenceFieldLink;
 
@@ -12,14 +9,12 @@ public class ReferenceFieldLinkController : ControllerBase
 {
     private readonly IReferenceFieldLinkRepository _repo;
     private readonly IMapper                       _mapper;
-    private readonly MyDbContext                   _db;
 
     public ReferenceFieldLinkController(
-        IReferenceFieldLinkRepository repo, IMapper mapper, MyDbContext db)
+        IReferenceFieldLinkRepository repo, IMapper mapper)
     {
         _repo   = repo;
         _mapper = mapper;
-        _db     = db;
     }
 
     // ── GET /ReferenceFieldLink ────────────────────────────────

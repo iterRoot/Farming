@@ -1,8 +1,6 @@
 using AutoMapper;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using KamnttraApi.Core;
 
 namespace KamnttraApi.Modules.Financials.ExchangeRate;
 

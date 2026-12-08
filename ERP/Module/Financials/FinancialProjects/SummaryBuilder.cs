@@ -1,8 +1,7 @@
-using KamnttraApi.Core;
 using Microsoft.EntityFrameworkCore;
-using JournalEntryDoc  = KamnttraApi.Modules.Financials.JournalEntry.JournalEntry;
-using BudgetLineDoc    = KamnttraApi.Modules.Financials.Budget.BudgetLine;
-using CoaEntity        = KamnttraApi.Modules.Financials.ChartOfAccounts.ChartOfAccounts;
+using JournalEntryDoc = KamnttraApi.Modules.Financials.JournalEntry.JournalEntry;
+using BudgetLineDoc = KamnttraApi.Modules.Financials.Budget.BudgetLine;
+using CoaEntity = KamnttraApi.Modules.Financials.ChartOfAccounts.ChartOfAccounts;
 
 namespace KamnttraApi.Modules.Financials.FinancialProjects;
 

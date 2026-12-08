@@ -1,7 +1,6 @@
 using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using KamnttraApi;
 using UserEntity = KamnttraApi.Modules.Administration.SetUp.User.User;
 using ApprovalRequestEntity = KamnttraApi.Modules.Administration.ApprovalRequest.ApprovalRequest;
 

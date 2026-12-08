@@ -1,7 +1,6 @@
 using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using KamnttraApi.Core;
 using Coa = KamnttraApi.Modules.Financials.ChartOfAccounts.ChartOfAccounts;
 
 namespace KamnttraApi.Modules.Financials.PostingTemplate;

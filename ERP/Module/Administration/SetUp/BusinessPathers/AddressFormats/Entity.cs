@@ -55,27 +55,6 @@ public class AddressFormatLine
     public AddressFormat? AddressFormat { get; set; }
 }
 
-// ─── Known address field keys ─────────────────────────────────
-// Used as FieldKey values in AddressFormatLine
-public static class AddressFields
-{
-    public const string Street      = "Street";
-    public const string HouseNum    = "HouseNumber";
-    public const string Building    = "Building";
-    public const string Floor       = "Floor";
-    public const string Apartment   = "Apartment";
-    public const string Commune     = "Commune";
-    public const string District    = "District";
-    public const string Province    = "Province";
-    public const string City        = "City";
-    public const string PostalCode  = "PostalCode";
-    public const string StateRegion = "StateRegion";
-    public const string Country     = "Country";
-    public const string POBox       = "POBox";
-    public const string Attention   = "Attention";
-    public const string CompanyName = "CompanyName";
-}
-
 // ─── EF Configurations ───────────────────────────────────────
 public class AddressFormatConfig : IEntityTypeConfiguration<AddressFormat>
 {

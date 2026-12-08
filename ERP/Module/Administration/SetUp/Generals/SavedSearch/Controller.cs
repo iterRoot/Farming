@@ -1,7 +1,6 @@
 using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using KamnttraApi.Core;
 
 namespace KamnttraApi.Modules.Administration.SetUp.Generals.SavedSearch;
 

@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Mvc;
-using KamnttraApi.Core;
 using IPay = KamnttraApi.Modules.Banking.IncomingPayment.IncomingPayment;
 using OPay = KamnttraApi.Modules.Banking.OutgoingPayment.OutgoingPayment;
 

@@ -1,14 +1,13 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using KamnttraApi.Core;
-using BPEntity        = KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster.BusinessPartnersMaster;
+using BPEntity = KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster.BusinessPartnersMaster;
 using ARInvoiceEntity = KamnttraApi.Modules.SaleAR.ARInvoice.ARInvoice;
 using APInvoiceEntity = KamnttraApi.Modules.PurchaseAP.APInvoice.APInvoice;
-using IPay             = KamnttraApi.Modules.Banking.IncomingPayment.IncomingPayment;
-using IPayInvoice       = KamnttraApi.Modules.Banking.IncomingPayment.IncomingPaymentInvoice;
+using IPay = KamnttraApi.Modules.Banking.IncomingPayment.IncomingPayment;
+using IPayInvoice = KamnttraApi.Modules.Banking.IncomingPayment.IncomingPaymentInvoice;
 using IIncomingPaymentJournalService = KamnttraApi.Modules.Banking.IncomingPayment.IIncomingPaymentJournalService;
-using OPay              = KamnttraApi.Modules.Banking.OutgoingPayment.OutgoingPayment;
-using OPayInvoice       = KamnttraApi.Modules.Banking.OutgoingPayment.OutgoingPaymentInvoice;
+using OPay = KamnttraApi.Modules.Banking.OutgoingPayment.OutgoingPayment;
+using OPayInvoice = KamnttraApi.Modules.Banking.OutgoingPayment.OutgoingPaymentInvoice;
 using IOutgoingPaymentJournalService = KamnttraApi.Modules.Banking.OutgoingPayment.IOutgoingPaymentJournalService;
 
 namespace KamnttraApi.Modules.Banking.PaymentRun;

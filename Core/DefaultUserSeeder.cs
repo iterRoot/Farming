@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Text;
 using Microsoft.EntityFrameworkCore;
 using UserEntity = KamnttraApi.Modules.Administration.SetUp.User.User;
 using UserGroupEntity = KamnttraApi.Modules.Administration.SetUp.UserGroup.UserGroup;

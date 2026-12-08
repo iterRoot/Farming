@@ -1,5 +1,4 @@
 using AutoMapper;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using KamnttraApi.Core;
 namespace KamnttraApi.Modules.Company.Staff;

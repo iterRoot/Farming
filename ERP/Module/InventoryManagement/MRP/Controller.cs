@@ -1,10 +1,9 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using KamnttraApi.Core;
-using ItemEntity      = KamnttraApi.Modules.Inventory.ItemsMaster.ItemsMaster;
-using InventoryBal    = KamnttraApi.Modules.Sale.Inventory.Inventory;
+using ItemEntity = KamnttraApi.Modules.Inventory.ItemsMaster.ItemsMaster;
+using InventoryBal = KamnttraApi.Modules.Sale.Inventory.Inventory;
 using SaleOrderEntity = KamnttraApi.Modules.SaleAR.SaleOrder.SaleOrder;
-using Bom             = KamnttraApi.Modules.InventoryManagement.BillOfMaterial.BillOfMaterial;
+using Bom = KamnttraApi.Modules.InventoryManagement.BillOfMaterial.BillOfMaterial;
 
 namespace KamnttraApi.Modules.InventoryManagement.MRP;
 

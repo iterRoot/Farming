@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Mvc;
-using KamnttraApi.Core;
 
 namespace KamnttraApi.Modules.Administration.Attachment;
 

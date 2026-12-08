@@ -1,9 +1,7 @@
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using System.Text.Json;
 using KamnttraApi.Core;
-using UserEntity      = KamnttraApi.Modules.Administration.SetUp.User.User;
+using UserEntity = KamnttraApi.Modules.Administration.SetUp.User.User;
 using UserGroupEntity = KamnttraApi.Modules.Administration.SetUp.UserGroup.UserGroup;
 
 namespace KamnttraApi.Modules.Administration.Authorisations;

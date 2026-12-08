@@ -103,7 +103,6 @@ public class GLAccountResolver
         var line = je.Lines.FirstOrDefault(pick);
         if (line == null || splits.Count == 0) return;
         var debit = line.Debit > 0;
-        var idx = je.Lines.ToList().IndexOf(line);
         line.AccountCode = splits[0].Account;
         SetAmount(line, debit, splits[0].Amount);
         for (var i = 1; i < splits.Count; i++)

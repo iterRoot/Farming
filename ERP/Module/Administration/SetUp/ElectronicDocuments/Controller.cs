@@ -1,5 +1,4 @@
 using AutoMapper;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,14 +10,12 @@ public class ElectronicDocumentController : ControllerBase
 {
     private readonly IElectronicDocumentRepository _repo;
     private readonly IMapper                       _mapper;
-    private readonly MyDbContext                   _db;
 
     public ElectronicDocumentController(
-        IElectronicDocumentRepository repo, IMapper mapper, MyDbContext db)
+        IElectronicDocumentRepository repo, IMapper mapper)
     {
         _repo   = repo;
         _mapper = mapper;
-        _db     = db;
     }
 
     // ── GET /ElectronicDocument ────────────────────────────────

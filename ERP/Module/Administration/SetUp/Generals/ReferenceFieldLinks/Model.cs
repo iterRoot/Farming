@@ -60,20 +60,3 @@ public class AutoFillFieldItem
     public string TargetField { get; set; } = null!;  // field on the target record
 }
 
-// Used by the /Resolve endpoint to look up a value
-public class ResolveRequest
-{
-    public string  TargetTable        { get; set; } = null!;
-    public string  TargetKeyField     { get; set; } = null!;
-    public string  TargetDisplayField { get; set; } = null!;
-    public string? SearchTerm         { get; set; }
-    public string? Filter             { get; set; }
-    public int     MaxResults         { get; set; } = 20;
-}
-
-public class ResolvedItem
-{
-    public string  Key     { get; set; } = null!;
-    public string  Display { get; set; } = null!;
-    public Dictionary<string, object?> Extra { get; set; } = new();
-}

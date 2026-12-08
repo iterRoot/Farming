@@ -1,27 +1,10 @@
 using System.Reflection;
 using AutoMapper;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 
 namespace KamnttraApi.Core;
 
 public static class DependencyInjection
 {
-    public static void AddMiddleWare(this IApplicationBuilder app)
-    {
-        app.UseCors();
-        app.UseAuthentication();
-        app.UseAuthorization();
-        app.AddError();
-        var env = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? "Development";
-        if (env != "Development") return;
-        app.UseOpenApi();
-
-        // NSwag v14+ method name
-        app.UseSwaggerUi();
-    }
-
     public static void AddInjection(this IServiceCollection service)
     {
         _assemblyInjection(service, "Service");

@@ -1,8 +1,6 @@
 using AutoMapper;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using KamnttraApi;
 using KamnttraApi.Core;
 using JE = KamnttraApi.Modules.Financials.JournalEntry.JournalEntry;
 using JELine = KamnttraApi.Modules.Financials.JournalEntry.JournalEntryLine;

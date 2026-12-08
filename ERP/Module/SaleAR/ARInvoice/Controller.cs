@@ -1,7 +1,6 @@
 ﻿using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using KamnttraApi;
 using KamnttraApi.Core;
 using KamnttraApi.Modules.Administration.ApprovalRequest;
 using KamnttraApi.Modules.Inventory.ItemsMaster;
@@ -26,7 +25,6 @@ public class ARInvoiceController : ControllerBase
     private readonly IDocumentNumberService  _docNumber;
     private readonly IARInvoiceJournalService _journalService;
     private readonly IInventoryPostingService _inventoryPosting;
-    private readonly IWebHostEnvironment      _env;
     private readonly IApprovalGateService     _approvalGate;
     private readonly IPrintLayoutRenderService _printLayout;
     private readonly AttachmentStorage        _storage;
@@ -37,7 +35,6 @@ public class ARInvoiceController : ControllerBase
         IDocumentNumberService   docNumber,
         IARInvoiceJournalService journalService,
         IInventoryPostingService inventoryPosting,
-        IWebHostEnvironment      env,
         IApprovalGateService     approvalGate,
         IPrintLayoutRenderService printLayout,
         AttachmentStorage        storage)
@@ -47,7 +44,6 @@ public class ARInvoiceController : ControllerBase
         _docNumber      = docNumber;
         _journalService = journalService;
         _inventoryPosting = inventoryPosting;
-        _env            = env;
         _approvalGate   = approvalGate;
         _printLayout    = printLayout;
         _storage        = storage;

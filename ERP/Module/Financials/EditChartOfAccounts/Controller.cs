@@ -1,6 +1,5 @@
 using AutoMapper;
 using KamnttraApi.Modules.Financials.ChartOfAccounts;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 

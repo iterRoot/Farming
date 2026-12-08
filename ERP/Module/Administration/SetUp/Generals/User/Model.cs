@@ -1,5 +1,3 @@
-using System;
-
 namespace KamnttraApi.Modules.Administration.SetUp.User;
 
 public class UserListResponse

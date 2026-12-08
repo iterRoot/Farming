@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using KamnttraApi.Core;
-using KamnttraApi.Modules.Inventory.ItemsMaster;
 
 namespace KamnttraApi.Modules.Sale.Inventory;
 

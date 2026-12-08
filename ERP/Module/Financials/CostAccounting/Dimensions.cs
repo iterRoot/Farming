@@ -1,7 +1,6 @@
-using KamnttraApi.Core;
-using JournalEntryDoc  = KamnttraApi.Modules.Financials.JournalEntry.JournalEntry;
+using JournalEntryDoc = KamnttraApi.Modules.Financials.JournalEntry.JournalEntry;
 using JournalEntryLine = KamnttraApi.Modules.Financials.JournalEntry.JournalEntryLine;
-using ProjectEntity    = KamnttraApi.Modules.Financials.FinancialProjects.FinancialProject;
+using ProjectEntity = KamnttraApi.Modules.Financials.FinancialProjects.FinancialProject;
 
 namespace KamnttraApi.Modules.Financials.CostAccounting;
 
