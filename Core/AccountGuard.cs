@@ -56,6 +56,12 @@ public static class AccountGuard
             .All(p => Rank(held.GetValueOrDefault(p.Key)) >= Rank(p.Value));
     }
 
+    // Whether the caller holds everything (see IsUnrestricted). For features that cut across every subject,
+    // such as a raw dump of any table, where no single subject's permission is the right one to check.
+    public static bool IsCallerUnrestricted(MyDbContext db, ClaimsPrincipal caller) =>
+        CallerId(caller) is { } id
+        && IsUnrestricted(caller.FindFirst(ClaimTypes.Name)?.Value, Record(db, id));
+
     // Whether the caller holds Full on a subject.
     public static bool HasFull(MyDbContext db, ClaimsPrincipal caller, string subject)
     {

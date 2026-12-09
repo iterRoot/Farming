@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Je          = KamnttraApi.Modules.Financials.JournalEntry.JournalEntry;
 using StockLedger = KamnttraApi.Modules.InventoryManagement.InventoryJournal.InventoryJournal;
+using IncomingAllocation = KamnttraApi.Modules.Banking.IncomingPayment.IncomingPaymentInvoice;
+using OutgoingAllocation = KamnttraApi.Modules.Banking.OutgoingPayment.OutgoingPaymentInvoice;
 
 namespace KamnttraApi.Core;
 
@@ -41,8 +43,11 @@ public class DocumentRuleFilter : Microsoft.AspNetCore.Mvc.Filters.IExceptionFil
 //     correctly (moving-average cost, FIFO layers, batches) is not something a
 //     delete can do, and silently leaving stock and books disagreeing is worse
 //     than refusing. Reverse it with a return or a credit memo instead.
+//   • An A/R or A/P invoice with a live (not voided) payment applied can't be deleted.
 //   • If the entry was already closed, the delete is refused too — a closed
 //     entry has to be reversed on its own first.
+//   • If the document's posting date falls in a period that is Locked (or closed to its kind of document),
+//     the delete or void is refused, the same rule PostingPeriodGuardFilter applies when it is posted.
 //   • Voiding a payment voids its journal entry.
 // Draft documents have neither entry nor stock, so deleting them is unaffected.
 // ═══════════════════════════════════════════════════════════════════════════
@@ -70,11 +75,21 @@ public static class DocumentLedgerGuard
         ["OutgoingPayment"]      = ("Outgoing Payment", null),
     };
 
+    // True when a payment that hasn't been voided is applied to this invoice.
+    private static bool IsPaidAgainst(MyDbContext db, string entityName, int invoiceId) => entityName switch
+    {
+        "ARInvoice" => db.Set<IncomingAllocation>().AsNoTracking()
+            .Any(l => l.InvoiceId == invoiceId && l.AppliedAmount > 0 && l.IncomingPayment.Status != "V"),
+        "APInvoice" => db.Set<OutgoingAllocation>().AsNoTracking()
+            .Any(l => l.InvoiceId == invoiceId && l.AppliedAmount + l.DiscountAmount + l.WithholdingTax > 0 && l.OutgoingPayment.Status != "V"),
+        _ => false,
+    };
+
     public static void Apply(MyDbContext db)
     {
         db.ChangeTracker.DetectChanges();
 
-        var work = new List<(string Name, string Label, string? Trans, int Id, string? Num, int? LinkedJe, bool Deleting)>();
+        var work = new List<(string Name, string Label, string? Trans, int Id, string? Num, int? LinkedJe, bool Deleting, string? Category, DateTime? Date)>();
         foreach (var e in db.ChangeTracker.Entries())
         {
             if (!Documents.TryGetValue(e.Metadata.ClrType.Name, out var doc)) continue;
@@ -89,13 +104,22 @@ public static class DocumentLedgerGuard
             var id     = ((Entity)e.Entity).Id;
             var num    = e.Metadata.FindProperty("DocNum") != null ? e.Property("DocNum").CurrentValue as string : null;
             var linked = e.Metadata.FindProperty("JournalEntryId") != null ? e.Property("JournalEntryId").CurrentValue as int? : null;
-            work.Add((e.Metadata.ClrType.Name, doc.Label, doc.TransType, id, num, linked, deleting));
+            // The document's posting date and kind, the same ones PostingPeriodGuardFilter uses when it is created.
+            var map  = PostingPeriodDocMap.Resolve(new PathString("/" + e.Metadata.ClrType.Name));
+            var date = map is { } m && e.Metadata.FindProperty(m.DateField) != null ? e.Property(m.DateField).CurrentValue as DateTime? : null;
+            work.Add((e.Metadata.ClrType.Name, doc.Label, doc.TransType, id, num, linked, deleting, map?.Category, date));
         }
         if (work.Count == 0) return;
 
         foreach (var w in work)
         {
             var name = $"{w.Label} {(string.IsNullOrWhiteSpace(w.Num) ? "#" + w.Id : w.Num)}";   // some documents are saved without a number
+
+            // An invoice that a live payment is applied to can't go: the payment (and its journal entry) would be left
+            // pointing at nothing. Payment lines hold the invoice Id without a foreign key, so the database wouldn't stop it.
+            if (w.Deleting && IsPaidAgainst(db, w.Name, w.Id))
+                throw new DocumentRuleException(
+                    $"{name} can't be deleted: a payment is applied to it. Void or delete the payment first.");
 
             if (w.Deleting)
             {
@@ -118,6 +142,13 @@ public static class DocumentLedgerGuard
                 throw new DocumentRuleException(
                     $"{name} can't be deleted: its journal entry {entries.First(j => j.Status == "C").JrnlNo} is closed. " +
                     "Reverse that entry first.");
+
+            // Voiding the entry changes the books of that date, so a locked period refuses it just as it would
+            // refuse posting the document. A draft has no open entry, so it can still be deleted.
+            if (w.Category != null && w.Date is { } postedOn && entries.Any(j => j.Status == "O"))
+                if (PostingPeriodCheck.LockError(db, postedOn, w.Category) is { } locked)
+                    throw new DocumentRuleException(
+                        $"{name} can't be {(w.Deleting ? "deleted" : "voided")}: {locked} Its journal entry would be reversed in a closed period.");
 
             foreach (var j in entries)
             {

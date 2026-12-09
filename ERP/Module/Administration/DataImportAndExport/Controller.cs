@@ -14,13 +14,20 @@ public class DataImportAndExportController : MyController
 
     private readonly IDataTransferService      _service;
     private readonly IDataTransferJobRepository _jobs;
+    private readonly MyDbContext _db;
 
     public DataImportAndExportController(IDataTransferService service,
-                                         IDataTransferJobRepository jobs)
+                                         IDataTransferJobRepository jobs,
+                                         MyDbContext db)
     {
         _service = service;
         _jobs    = jobs;
+        _db      = db;
     }
+
+    // The raw table dump covers every module, including ones the caller has no rights to (payroll, users, bank
+    // details), so Read on Data Import/Export isn't enough: only a caller with full authorisation may use it.
+    private bool MayDumpTables() => AccountGuard.IsCallerUnrestricted(_db, User);
 
     // ═══════════════════════════════════════════════════════════════
     // GET /DataImportAndExport/Entities
@@ -120,7 +127,8 @@ public class DataImportAndExportController : MyController
     // Every table in the EF model — for the raw export below.
     // ═══════════════════════════════════════════════════════════════
     [HttpGet("Tables")]
-    public IActionResult Tables() => Ok(_service.GetExportableTables());
+    // Empty for anyone who can't dump tables, so the Data Export screen still opens and lists the entity exports.
+    public IActionResult Tables() => Ok(MayDumpTables() ? _service.GetExportableTables() : new List<string>());
 
     // ═══════════════════════════════════════════════════════════════
     // GET /DataImportAndExport/Export/Table/{tableName}
@@ -129,6 +137,8 @@ public class DataImportAndExportController : MyController
     [HttpGet("Export/Table/{tableName}")]
     public IActionResult ExportTable(string tableName)
     {
+        if (!MayDumpTables())
+            return StatusCode(403, new { message = "Exporting a whole table needs full authorisation." });
         try
         {
             var (name, content) = _service.ExportTable(tableName);
