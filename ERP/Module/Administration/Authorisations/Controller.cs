@@ -39,6 +39,12 @@ public class UserAuthorizationController : MyController
         catch { return new(); }
     }
 
+    private IActionResult Refused(string action, UserEntity target, string message)
+    {
+        _audit.ChangeRefused(action, target.UserId, "caller lacks the rights involved");
+        return StatusCode(403, new { message });
+    }
+
     // ── GET /UserAuthorization ─────────────────────────────────
     [HttpGet]
     public IActionResult GetAll()
@@ -98,6 +104,12 @@ public class UserAuthorizationController : MyController
         if (user == null) return NotFound($"User not found: {userId}");
         if (request == null) return BadRequest("No authorisation data supplied.");
 
+        // The target must not hold rights the caller lacks, and the caller can't hand out more than they hold.
+        if (!AccountGuard.CanManage(_db, User, user))
+            return Refused("permissions.save", user, AccountGuard.Refusal);
+        if (!AccountGuard.CanGrant(_db, User, request.FullAuthorization, request.Permissions))
+            return Refused("permissions.save", user, AccountGuard.GrantRefusal);
+
         var perms = request.Permissions ?? new();
         // Full toggle forces every listed subject to Full for a consistent record
         if (request.FullAuthorization)
@@ -129,6 +141,10 @@ public class UserAuthorizationController : MyController
         var user = _db.Set<UserEntity>().FirstOrDefault(u => u.Id == userId);
         if (user == null) return NotFound($"User not found: {userId}");
 
+        // Full authorisation is only the caller's to give if they have it themselves.
+        if (!AccountGuard.CanGrant(_db, User, fullAuthorization: true, requested: null))
+            return Refused("permissions.grant-full", user, AccountGuard.GrantRefusal);
+
         // Set every subject the caller knows about to Full (or {} if none sent)
         var perms = (request?.Permissions ?? new()).ToDictionary(p => p.Key, _ => "Full");
         var json  = JsonSerializer.Serialize(perms);
@@ -153,6 +169,11 @@ public class UserAuthorizationController : MyController
     {
         var a = _repository.GetSingle(x => x.UserId == userId);
         if (a == null) return NotFound($"No authorisations for user {userId}");
+
+        var target = _db.Set<UserEntity>().FirstOrDefault(u => u.Id == userId);
+        if (target != null && !AccountGuard.CanManage(_db, User, target))
+            return Refused("permissions.delete", target, AccountGuard.Refusal);
+
         _repository.Remove(a);
         _repository.Commit();
         var who = _db.Set<UserEntity>().Where(u => u.Id == userId).Select(u => u.UserId).FirstOrDefault() ?? $"#{userId}";

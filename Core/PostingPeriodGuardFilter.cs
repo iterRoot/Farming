@@ -70,6 +70,7 @@ public static class PostingPeriodDocMap
         // Financial — the kind of adjusting/closing entry a "Closing
         // Period" status is meant to still allow.
         ("/JournalEntry", "Financial"),
+        ("/ReverseTransaction", "Financial"),
         ("/ConversionDifferences", "Financial"),
         ("/ExchangeRateDifferences", "Financial"),
         ("/DepreciationRun", "Financial"),
@@ -84,6 +85,7 @@ public static class PostingPeriodDocMap
     private static readonly Dictionary<string, string> DateField = new(StringComparer.OrdinalIgnoreCase)
     {
         ["/JournalEntry"] = "TransDate",
+        ["/ReverseTransaction"] = "ReversalDate",
         ["/IncomingPayment"] = "DocDate",
         ["/OutgoingPayment"] = "DocDate",
     };

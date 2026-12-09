@@ -101,6 +101,13 @@ public class CommissionGroupController : ControllerBase
     {
         var entity = _repo.GetSingle(x => x.Id == id);
         if (entity == null) return NotFound();
+
+        // No foreign key protects this, and a sales employee left pointing at a deleted group earns no commission.
+        var assigned = _db.Set<KamnttraApi.Modules.Sales.SaleEmployeeBuyer.SaleEmployeeBuyer>()
+            .Count(p => p.CommissionGroupId == id);
+        if (assigned > 0)
+            return Conflict($"Cannot delete '{entity.Code}': it is assigned to {assigned} sales employee(s)/buyer(s). Reassign them first, or mark the group inactive.");
+
         _repo.Remove(entity);
         _repo.Commit();
         return NoContent();

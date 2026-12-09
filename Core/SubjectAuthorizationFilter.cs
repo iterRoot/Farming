@@ -74,11 +74,11 @@ public static class SubjectMap
             "/CommissionGroup", "/SaleEmployeeBuyer", "/Territory", "/ElectronicCertificate",
             "/CrystalReportDefault", "/CrystalServerConfig", "/DashboardManager", "/DashboardParameter",
             "/MessagePreference", "/PredefinedText", "/ReferenceFieldLink", "/ReportLayout",
-            "/SAPLink", "/ServerPrintConfig",
+            "/SAPLink", "/ServerPrintConfig", "/IntegrationService",
         },
 
         ["fin.chartOfAccounts"]       = new[] { "/ChartOfAccounts", "/EditChartOfAccounts" },
-        ["fin.journalEntry"]          = new[] { "/JournalEntry", "/OpeningBalance" },
+        ["fin.journalEntry"]          = new[] { "/JournalEntry", "/ReverseTransaction", "/OpeningBalance" },
         ["fin.journalVouchers"]       = new[] { "/JournalVoucher" },
         ["fin.recurringPosting"]      = new[] { "/RecurringPosting" },
         ["fin.glDetermination"]       = new[] { "/GLAccountDetermination", "/GLAccountOverride" },
@@ -141,7 +141,7 @@ public static class SubjectMap
         ["inv.stockRevaluation"]      = new[] { "/StockRevaluation", "/Documents" },   // /Documents/Search finds the documents a revaluation can reference
         ["inv.barCode"]               = new[] { "/BarCode" },
         ["inv.inventoryJournal"]      = new[] { "/InventoryJournal", "/StockBatch" },
-        ["inv.records"]               = new[] { "/Inventory" },
+        ["inv.records"]               = new[] { "/Inventory", "/DocumentPrinting" },
         // Item groups, UoM, package/shipping types, locations, etc. — one
         // umbrella subject for 13 small inventory reference-data screens.
         ["inv.setup"]                 = new[]
@@ -251,9 +251,7 @@ public class SubjectAuthorizationFilter : IAsyncAuthorizationFilter
         // screen was an administrator until someone remembered to configure them.) Only the seeded Manager keeps
         // access without a record, so a fresh database can be set up. A user with no record can still use the
         // self-service routes below, so they can change their own password.
-        if (auth == null && string.Equals(httpContext.User.FindFirst(ClaimTypes.Name)?.Value, DefaultUserSeeder.ManagerUserId, StringComparison.OrdinalIgnoreCase))
-            return;
-        if (auth is { FullAuthorization: true }) return;      // shortcut flag — everything granted
+        if (AccountGuard.IsUnrestricted(httpContext.User.FindFirst(ClaimTypes.Name)?.Value, auth)) return;
 
         // Lookups every form needs while a user is filling in a document (field definitions and values,
         // sales employees, copy-from balances, batch pickers, dropdown rows) aren't gated by the
