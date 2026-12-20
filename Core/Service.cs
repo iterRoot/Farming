@@ -22,7 +22,7 @@ public class DocumentNumberService : IDocumentNumberService
 
     public string Next(string documentType, string? seriesName = null)
     {
-        var range = GetRange(documentType, seriesName);
+        var range = GetRange(documentType, seriesName, persist: true);
 
         if (range == null)
             throw new InvalidOperationException(
@@ -46,18 +46,19 @@ public class DocumentNumberService : IDocumentNumberService
 
     public string Peek(string documentType, string? seriesName = null)
     {
-        var range = GetRange(documentType, seriesName);
+        var range = GetRange(documentType, seriesName, persist: false);
         if (range == null) return $"{documentType}-NOT-CONFIGURED";
         return Format(range, range.NextNum);
     }
 
-    private DocumentNumberRange? GetRange(string documentType, string? seriesName)
+    private DocumentNumberRange? GetRange(string documentType, string? seriesName, bool persist)
     {
         var q = _db.Set<DocumentNumberRange>()
                    .Where(d => d.DocumentType == documentType && !d.IsLocked);
         return !string.IsNullOrEmpty(seriesName)
             ? q.FirstOrDefault(d => d.SeriesName == seriesName)
-            : q.FirstOrDefault(d => d.IsDefault) ?? q.FirstOrDefault();
+            : q.FirstOrDefault(d => d.IsDefault) ?? q.FirstOrDefault()
+              ?? DocumentNumberRangeRepository.StartDefault(_db, documentType, persist);
     }
 
     public static string Format(DocumentNumberRange range, int num)

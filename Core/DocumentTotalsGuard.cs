@@ -88,9 +88,12 @@ public static class DocumentTotalsGuard
         }
     }
 
-    // On an update, only check when the amounts or the lines are part of this save.
+    // On an update, only check when the amounts or the lines are part of this save, or when a Draft
+    // (never checked while it was a draft) is being posted or sent for approval: that save changes
+    // only the status, yet it is the moment the document's total reaches the ledger.
     private static bool TouchesAmounts(EntityEntry e) =>
-        e.Properties.Any(p => p.IsModified && p.Metadata.Name is "Total" or "Discount" or "Tax" or "TaxAmount")
+        (e.Property("Status").OriginalValue as string == "D" && e.Property("Status").CurrentValue as string != "D")
+        || e.Properties.Any(p => p.IsModified && p.Metadata.Name is "Total" or "Discount" or "Tax" or "TaxAmount")
         || e.Collections.Any(c => c.Metadata.Name == "Items" && c.IsModified)
         || e.Context.ChangeTracker.Entries().Any(x => x.State is EntityState.Added or EntityState.Modified or EntityState.Deleted
                && x.Metadata.ClrType.Name.EndsWith("Line") && x.Metadata.ClrType.Name.StartsWith(e.Metadata.ClrType.Name));

@@ -138,10 +138,16 @@ namespace KamnttraApi
 
     public static class DatabaseInjection
     {
-        public static void AddDatabase(this IServiceCollection service)
+        // DB_CONNECTION (hosted deploys) wins over ConnectionStrings:DefaultConnection (user-secrets in
+        // development). There is deliberately no built-in fallback: a connection string carries a password.
+        public static void AddDatabase(this IServiceCollection service, IConfiguration configuration)
         {
             var dbConnection = Environment.GetEnvironmentVariable("DB_CONNECTION");
-            dbConnection ??= "Host=localhost;Port=5432;Database=SBOKAndD;Username=postgres;Password=mypassword;";
+            if (string.IsNullOrWhiteSpace(dbConnection)) dbConnection = configuration.GetConnectionString("DefaultConnection");
+            if (string.IsNullOrWhiteSpace(dbConnection))
+                throw new InvalidOperationException(
+                    "No database connection configured. Set the DB_CONNECTION environment variable, or for development run: " +
+                    "dotnet user-secrets set \"ConnectionStrings:DefaultConnection\" \"Host=...;Port=5432;Database=...;Username=...;Password=...\"");
             service.AddDbContext<MyDbContext>(options =>
             {
                 options.UseNpgsql(dbConnection);

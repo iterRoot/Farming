@@ -266,6 +266,14 @@ public class UserController : MyController
     // TWO-FACTOR (TOTP — Microsoft / Google Authenticator)
     // ═══════════════════════════════════════════════════════════
 
+    // null when the caller may change this account, otherwise the refusal to return (see Core/AccountGuard.cs).
+    private IActionResult? RefuseUnlessManageable(User target, string action)
+    {
+        if (AccountGuard.CanManage(_db, User, target)) return null;
+        _audit.ChangeRefused(action, target.UserId, "target holds rights the caller doesn't");
+        return StatusCode(403, new { message = AccountGuard.Refusal });
+    }
+
     // ── POST /User/{id}/TwoFactor/Setup ────────────────────────
     // Generates a secret + QR URI. Does NOT enable 2FA yet — the
     // user must prove they can produce a code first.
@@ -274,6 +282,7 @@ public class UserController : MyController
     {
         var user = _repository.GetSingle(e => e.Id == id);
         if (user == null) return NotFound($"User not found: {id}");
+        if (RefuseUnlessManageable(user, "2fa.setup") is { } refused) return refused;
         if (user.TwoFactorEnabled)
             return BadRequest("Two-factor is already enabled. Disable it first to re-enrol.");
 
@@ -297,6 +306,7 @@ public class UserController : MyController
     {
         var user = _repository.GetSingle(e => e.Id == id);
         if (user == null) return NotFound($"User not found: {id}");
+        if (RefuseUnlessManageable(user, "2fa.enable") is { } refused) return refused;
         if (string.IsNullOrWhiteSpace(user.TwoFactorSecret))
             return BadRequest("Run Setup first to generate a secret.");
         if (user.TwoFactorEnabled)
@@ -325,6 +335,7 @@ public class UserController : MyController
     {
         var user = _repository.GetSingle(e => e.Id == id);
         if (user == null) return NotFound($"User not found: {id}");
+        if (RefuseUnlessManageable(user, "2fa.disable") is { } refused) return refused;
 
         if (!VerifyPassword(request.Password ?? "", user.PasswordHash))
         {
@@ -436,6 +447,7 @@ public class UserController : MyController
         var user = _repository.GetSingle(e => e.Id == id);
         if (user == null)
             return NotFound($"Item not found: {id}");
+        if (RefuseUnlessManageable(user, "user.update") is { } refused) return refused;
 
         if (string.IsNullOrWhiteSpace(request.UserName))
             return BadRequest("User Name is required");
@@ -489,6 +501,7 @@ public class UserController : MyController
         {
             return NotFound($"Item not found: {id}");
         }
+        if (RefuseUnlessManageable(user, "user.delete") is { } refused) return refused;
 
         // ApprovalTemplateApprover and ApprovalRequest both hold Restrict-behavior
         // FKs to User (added with the approval engine) — deleting a user who is or
@@ -516,6 +529,7 @@ public class UserController : MyController
     {
         var user = _repository.GetSingle(e => e.Id == id);
         if (user == null) return NotFound($"User not found: {id}");
+        if (RefuseUnlessManageable(user, "user.unlock") is { } refused) return refused;
 
         user.IsLocked = false;
         user.LockedUntil = null;
@@ -551,6 +565,7 @@ public class UserController : MyController
         var user = _repository.GetSingle(e => e.Id == id);
         if (user == null)
             return NotFound($"User not found: {id}");
+        if (RefuseUnlessManageable(user, "password.change") is { } refused) return refused;
 
         if (user.IsLocked && user.LockedUntil is DateTime lockEnds2 && lockEnds2.ToUniversalTime() <= DateTime.UtcNow)
         { user.IsLocked = false; user.LockedUntil = null; user.LoginAttempts = 0; }

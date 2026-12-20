@@ -71,7 +71,7 @@ public class DataImportAndExportController : MyController
         try
         {
             var text = await ReadAsync(file!);
-            return Ok(_service.Preview(entityKey, mode, text, file!.FileName));
+            return Ok(_service.Preview(entityKey, mode, text, file!.FileName, User));
         }
         catch (InvalidOperationException ex)
         {
@@ -95,7 +95,7 @@ public class DataImportAndExportController : MyController
         try
         {
             var text   = await ReadAsync(file!);
-            var result = _service.Commit(entityKey, mode, text, file!.FileName);
+            var result = _service.Commit(entityKey, mode, text, file!.FileName, User);
             return Ok(result);
         }
         catch (InvalidOperationException ex)

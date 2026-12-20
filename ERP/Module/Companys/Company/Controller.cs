@@ -10,16 +10,19 @@ public class CompanyController : MyController
 {
 	private readonly IMapper _mapper;
 	private readonly ICompanyRepository _repository;
+	private readonly MyDbContext _db;
 	// private readonly ICloudStorageSingletonService _service;
 
 	public CompanyController(
 		ICompanyRepository repository,
-		IMapper mapper
+		IMapper mapper,
+		MyDbContext db
 		// ICloudStorageSingletonService service
 	)
 	{
 		_mapper = mapper;
 		_repository = repository;
+		_db = db;
 		// _service = service;
 	}
 
@@ -101,7 +104,7 @@ public class CompanyController : MyController
 		Id = c.Id,
 		Local = new CompanyLanguageBlock
 		{
-			CompanyName = c.LocalCompanyName, Street = c.LocalStreet, StreetNo = c.LocalStreetNo,
+			CompanyName = c.LocalCompanyName ?? c.Name, Street = c.LocalStreet, StreetNo = c.LocalStreetNo,
 			Block = c.LocalBlock, BuildingFloorRoom = c.LocalBuildingFloorRoom, City = c.LocalCity,
 			Postcode = c.LocalPostcode, County = c.LocalCounty, State = c.LocalState,
 			CountryRegion = c.LocalCountryRegion, InternetAddress = c.LocalInternetAddress,
@@ -253,6 +256,7 @@ public class CompanyController : MyController
 		// 	var url = await _service.UploadFile(request.Logo.OpenReadStream());
 		// 	item.Logo = url;
 		// }
+		item.LocalCompanyName = item.Name;   // Company Details shows this name; keep both screens on one name
 		item.CreatedAt = DateTime.UtcNow;
 		// item.CreatedBy = GetClaim()!.Id;
 		_repository.Add(item);
@@ -283,6 +287,7 @@ public class CompanyController : MyController
 		// 	// var url = await _service.ReplaceFile(item.Logo, stream);
 		// 	item.Logo = url;
 		// }
+		item.LocalCompanyName = item.Name;   // renaming here must not leave Company Details on the old name
 		item.UpdatedAt = DateTime.UtcNow;
 		// item.UpdatedBy = GetClaim()!.Id;
 		_repository.Update(item);
@@ -298,8 +303,11 @@ public class CompanyController : MyController
 		{
 			return NotFound($"Item not found: {id}");
 		}
-		item.DeletedAt = DateTime.UtcNow;
-		// item.DeletedBy = GetClaim()!.Id;
+		var transaction = TransactionCheck.FirstTransaction(_db);
+		if (transaction != null)
+		{
+			return Conflict($"Cannot delete '{item.Name}': the system already has transactions ({transaction}).");
+		}
 		_repository.Remove(item);
 		_repository.Commit();
 		return NoContent();

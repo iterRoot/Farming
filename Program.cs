@@ -88,8 +88,6 @@ builder.Services.AddOpenApi(options =>
         return Task.CompletedTask;
     });
 });
-builder.Services.AddDbContext<MyDbContext>(opt =>
-    opt.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
 builder.Services.AddScoped(typeof(IRepository<>), typeof(Repository<>)); // Registers the generic repository
 // builder.Services.AddScoped<IItemsRepository, ItemsRepository>();
 builder.Services.AddScoped<IARInvoiceJournalService, ARInvoiceJournalService>();
@@ -108,7 +106,7 @@ builder.Services.AddHostedService<KamnttraApi.Modules.Financials.ExchangeRate.Ex
 builder.Services.AddSingleton(new KamnttraApi.Modules.Integration.StoreWebhook.StoreChangeSignal(builder.Configuration["StoreWebhook:Warehouse"]));
 builder.Services.AddHostedService<KamnttraApi.Modules.Integration.StoreWebhook.StoreWebhookWorker>();
 builder.Services.AddInjection();
-builder.Services.AddDatabase();
+builder.Services.AddDatabase(builder.Configuration);
 
 // Bearer-token auth. The signing key comes from user-secrets (Development)
 // or the Jwt__Key environment variable — see JwtTokenService.GetSigningKey.

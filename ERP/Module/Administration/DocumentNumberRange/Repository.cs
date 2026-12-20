@@ -7,6 +7,10 @@ public interface IDocumentNumberRangeRepository : IRepository<DocumentNumberRang
     // Get default series for a document type
     DocumentNumberRange? GetDefault(string documentType);
 
+    // The default series, or — for a catalogued type that has no series at all yet — a
+    // new default built from the catalog (saved only when persist is true).
+    DocumentNumberRange? GetDefaultOrNew(string documentType, bool persist);
+
     // Generate and reserve the next document number (atomic)
     NextDocNumberResponse GenerateNextNumber(string documentType, string? seriesName = null);
 }
@@ -26,6 +30,37 @@ public class DocumentNumberRangeRepository
         _db.Set<DocumentNumberRange>()
            .FirstOrDefault(d => d.DocumentType == documentType && d.IsDefault && !d.IsLocked);
 
+    public DocumentNumberRange? GetDefaultOrNew(string documentType, bool persist) =>
+        GetDefault(documentType) ?? StartDefault(_db, documentType, persist);
+
+    // A document type nobody has configured a series for (no rows at all, not even a
+    // locked one) gets the catalog's "Primary" series, as POST /Seed would have made it.
+    // Without it the create screen's number preview 404s and saving fails.
+    public static DocumentNumberRange? StartDefault(MyDbContext db, string documentType, bool persist)
+    {
+        if (db.Set<DocumentNumberRange>().Any(d => d.DocumentType == documentType)) return null;
+        var info = DocTypes.Find(documentType);
+        if (info == null) return null;
+
+        var range = new DocumentNumberRange
+        {
+            DocumentType     = info.Key,
+            DocumentTypeCode = info.DefaultPrefix,
+            SeriesName       = "Primary",
+            IsDefault        = true,
+            IsLocked         = false,
+            Prefix           = info.DefaultPrefix,
+            IncludeYear      = true,
+            PadLength        = 8,
+            FirstNum         = 1,
+            NextNum          = 1,
+            CreatedAt        = DateTime.UtcNow,
+            InActive         = false,
+        };
+        if (persist) { db.Set<DocumentNumberRange>().Add(range); db.SaveChanges(); }
+        return range;
+    }
+
     // ── Generate + Reserve next number (thread-safe) ──────────────
     public NextDocNumberResponse GenerateNextNumber(string documentType, string? seriesName = null)
     {
@@ -38,7 +73,7 @@ public class DocumentNumberRangeRepository
                                          && d.SeriesName   == seriesName
                                          && !d.IsLocked);
         else
-            range = GetDefault(documentType);
+            range = GetDefaultOrNew(documentType, persist: true);
 
         if (range == null)
             throw new InvalidOperationException(

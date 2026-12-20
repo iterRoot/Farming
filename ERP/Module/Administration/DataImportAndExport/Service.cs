@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Globalization;
 using System.Reflection;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
@@ -122,9 +123,9 @@ public interface IDataTransferService
 
     byte[] BuildTemplate(string entityKey);
 
-    ImportPreviewResponse Preview(string entityKey, string mode, string csvText, string? fileName);
+    ImportPreviewResponse Preview(string entityKey, string mode, string csvText, string? fileName, ClaimsPrincipal caller);
 
-    ImportResultResponse Commit(string entityKey, string mode, string csvText, string? fileName);
+    ImportResultResponse Commit(string entityKey, string mode, string csvText, string? fileName, ClaimsPrincipal caller);
 
     (string FileName, byte[] Content) Export(string entityKey);
 
@@ -182,7 +183,7 @@ public class DataTransferService : IDataTransferService
     // ═══════════════════════════════════════════════════════════════
     // PREVIEW — parse + validate, write nothing
     // ═══════════════════════════════════════════════════════════════
-    public ImportPreviewResponse Preview(string entityKey, string mode, string csvText, string? fileName)
+    public ImportPreviewResponse Preview(string entityKey, string mode, string csvText, string? fileName, ClaimsPrincipal caller)
     {
         var info = TransferCatalog.Find(entityKey)
             ?? throw new InvalidOperationException($"Unknown entity '{entityKey}'.");
@@ -291,6 +292,7 @@ public class DataTransferService : IDataTransferService
 
         // ── Entity-specific checks that need the whole file in hand ──
         ValidateAcrossRows(info, result.Rows);
+        if (info.Key == "User") CheckUserRowAccess(result.Rows, caller);
 
         foreach (var row in result.Rows)
             if (!row.IsValid) row.Action = "error";
@@ -310,7 +312,7 @@ public class DataTransferService : IDataTransferService
     // ═══════════════════════════════════════════════════════════════
     // COMMIT — validate again, then write in one transaction
     // ═══════════════════════════════════════════════════════════════
-    public ImportResultResponse Commit(string entityKey, string mode, string csvText, string? fileName)
+    public ImportResultResponse Commit(string entityKey, string mode, string csvText, string? fileName, ClaimsPrincipal caller)
     {
         var info = TransferCatalog.Find(entityKey)
             ?? throw new InvalidOperationException($"Unknown entity '{entityKey}'.");
@@ -318,7 +320,7 @@ public class DataTransferService : IDataTransferService
         if (!info.CanImport)
             throw new InvalidOperationException($"'{info.Label}' does not support import.");
 
-        var preview = Preview(entityKey, mode, csvText, fileName);
+        var preview = Preview(entityKey, mode, csvText, fileName, caller);
 
         var job = _jobs.Start("I", info.Key, info.Label, mode, fileName,
                               Encoding.UTF8.GetByteCount(csvText));
@@ -553,6 +555,13 @@ public class DataTransferService : IDataTransferService
            .OrderBy(t => t)
            .ToList();
 
+    // Password hashes, two-factor secrets and stored service passwords never leave through a raw dump.
+    private static readonly HashSet<string> CredentialColumns = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "PasswordHash", "TwoFactorSecret", "TwoFactorRecoveryCodes",
+        "Password", "DbPassword", "SmtpPassword", "PrintPassword", "WebhookSecret",
+    };
+
     public (string FileName, byte[] Content) ExportTable(string tableName)
     {
         var et = _db.Model.GetEntityTypes()
@@ -562,7 +571,7 @@ public class DataTransferService : IDataTransferService
         var clr = et.ClrType;
 
         var props = et.GetProperties()
-            .Where(p => p.PropertyInfo != null)
+            .Where(p => p.PropertyInfo != null && !CredentialColumns.Contains(p.Name))
             .Select(p => p.PropertyInfo!)
             .ToList();
 
@@ -890,11 +899,9 @@ public class DataTransferService : IDataTransferService
                              ref int success, ref int failed,
                              List<string> errors)
     {
-        var ids = rows.Select(r => Get(r, "UserId")!).Where(c => c != null).ToList();
-
-        var existing = _db.Set<UserEntity>()
-            .Where(u => ids.Contains(u.UserId))
-            .ToDictionary(u => u.UserId, StringComparer.OrdinalIgnoreCase);
+        // Matched ignoring case, as the preview does; an exact match wins.
+        var users = _db.Set<UserEntity>().ToList();
+        var added = new List<UserEntity>();
 
         // Group name → id. Names are not enforced unique, so first one wins.
         var groups = _db.Set<UserGroupEntity>()
@@ -909,7 +916,9 @@ public class DataTransferService : IDataTransferService
 
             try
             {
-                var isNew = !existing.TryGetValue(uid, out var u);
+                var u = users.FirstOrDefault(x => x.UserId == uid)
+                     ?? users.FirstOrDefault(x => string.Equals(x.UserId, uid, StringComparison.OrdinalIgnoreCase));
+                var isNew = u == null;
                 if (isNew)
                 {
                     u = new UserEntity
@@ -939,7 +948,8 @@ public class DataTransferService : IDataTransferService
                 if (isNew)
                 {
                     _db.Set<UserEntity>().Add(u);
-                    existing[uid] = u;
+                    users.Add(u);
+                    added.Add(u);
                 }
                 else
                 {
@@ -953,6 +963,34 @@ public class DataTransferService : IDataTransferService
                 failed++;
                 errors.Add($"Row {row.RowNumber} ({uid}): {Root(ex).Message}");
             }
+        }
+
+        // Like the Users screen: a new user starts with an explicit no-access record.
+        _db.SaveChanges();   // assigns the Ids; still inside the import's transaction
+        foreach (var u in added)
+            _db.Set<KamnttraApi.Modules.Administration.Authorisations.UserAuthorization>().Add(new()
+            {
+                UserId = u.Id, FullAuthorization = false, Permissions = "{}", CreatedAt = DateTime.UtcNow, InActive = false,
+            });
+    }
+
+    // Importing users edits accounts, so it follows the Users screen's rules (see Core/AccountGuard.cs).
+    private void CheckUserRowAccess(List<TransferRowResult> rows, ClaimsPrincipal caller)
+    {
+        var allowed = KamnttraApi.Core.AccountGuard.HasFull(_db, caller, "admin.users");
+        var users   = _db.Set<UserEntity>().AsNoTracking().ToList();
+
+        foreach (var row in rows)
+        {
+            if (!allowed)
+            {
+                row.Errors.Add("Importing users needs Full authorisation on Users.");
+                continue;
+            }
+            var uid = Get(row, "UserId");
+            if (users.Any(u => string.Equals(u.UserId, uid, StringComparison.OrdinalIgnoreCase)
+                            && !KamnttraApi.Core.AccountGuard.CanManage(_db, caller, u)))
+                row.Errors.Add(KamnttraApi.Core.AccountGuard.Refusal);
         }
     }
 

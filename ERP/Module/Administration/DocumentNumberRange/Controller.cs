@@ -66,7 +66,7 @@ public class DocumentNumberRangeController : MyController
     public IActionResult PeekNext(string documentType, [FromQuery] string? series = null)
     {
         var range = string.IsNullOrEmpty(series)
-            ? _repository.GetDefault(documentType)
+            ? _repository.GetDefaultOrNew(documentType, persist: false)
             : _repository.GetAll().FirstOrDefault(d =>
                 d.DocumentType == documentType && d.SeriesName == series);
 
