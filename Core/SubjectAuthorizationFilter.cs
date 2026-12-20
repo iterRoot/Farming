@@ -79,7 +79,7 @@ public static class SubjectMap
 
         ["fin.chartOfAccounts"]       = new[] { "/ChartOfAccounts", "/EditChartOfAccounts" },
         ["fin.journalEntry"]          = new[] { "/JournalEntry", "/ReverseTransaction", "/OpeningBalance" },
-        ["fin.journalVouchers"]       = new[] { "/JournalVoucher" },
+        ["fin.journalVouchers"]       = new[] { "/JournalVoucher", "/JournalVoucherReport" },
         ["fin.recurringPosting"]      = new[] { "/RecurringPosting" },
         ["fin.glDetermination"]       = new[] { "/GLAccountDetermination", "/GLAccountOverride" },
         ["fin.budget"]                = new[] { "/Budget" },
