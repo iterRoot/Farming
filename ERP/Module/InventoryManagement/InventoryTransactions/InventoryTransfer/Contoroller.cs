@@ -3,6 +3,9 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using KamnttraApi.Core;
 using KamnttraApi.Modules.Inventory.StockTransferRequest;
+using KamnttraApi.Modules.InventoryManagement.InventoryJournal;
+using StockLedger     = KamnttraApi.Modules.InventoryManagement.InventoryJournal.InventoryJournal;
+using WarehouseEntity = KamnttraApi.Modules.Sale.Warehouse.Warehouse;
 
 namespace KamnttraApi.Modules.Inventory.StockTransfer;
 
@@ -11,15 +14,21 @@ public class StockTransferController : MyController
     private readonly IMapper                          _mapper;
     private readonly IStockTransferRepository         _repository;
     private readonly IStockTransferRequestRepository? _strRepository;
+    private readonly MyDbContext                      _db;
+    private readonly IInventoryPostingService         _inventoryPosting;
 
     public StockTransferController(
         IStockTransferRepository          repository,
         IMapper                           mapper,
+        MyDbContext                       db,
+        IInventoryPostingService          inventoryPosting,
         IStockTransferRequestRepository?  strRepository = null)
     {
         _mapper        = mapper;
         _repository    = repository;
         _strRepository = strRepository;
+        _db            = db;
+        _inventoryPosting = inventoryPosting;
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -64,10 +73,11 @@ public class StockTransferController : MyController
     }
 
     // ═══════════════════════════════════════════════════════════════
-    // CREATE
+    // CREATE — moves the stock out of the From warehouse and into the To
+    // warehouse. Both sides carry the same cost, so there is no journal entry.
     // ═══════════════════════════════════════════════════════════════
     [HttpPost]
-    public IActionResult Create([FromBody] StockTransferCreateRequest request)
+    public async Task<IActionResult> Create([FromBody] StockTransferCreateRequest request)
     {
         if (!ModelState.IsValid) return BadRequest(ModelState);
 
@@ -108,8 +118,27 @@ public class StockTransferController : MyController
             entity.Lines.Add(line);
         }
 
-        _repository.Add(entity);
-        _repository.Commit();
+        var error = await CheckLinesAsync(entity.Lines);
+        if (error != null) return BadRequest(error);
+
+        // The document and its stock movements are saved together: if one fails, neither is kept.
+        await using var tx = await _db.Database.BeginTransactionAsync();
+        try
+        {
+            _repository.Add(entity);
+            _repository.Commit();
+
+            foreach (var line in entity.Lines)
+                await _inventoryPosting.PostTransferAsync(line.ItemNo, line.FromWarehouse!, line.ToWarehouse!, line.Quantity,
+                    "Stock Transfer", "StockTransfer", entity.Id, entity.DocNo, entity.PostingDate, line.Batches);
+            await _db.SaveChangesAsync();
+            await tx.CommitAsync();
+        }
+        catch (InvalidOperationException ex)
+        {
+            await tx.RollbackAsync();
+            return BadRequest(ex.Message);
+        }
 
         return Ok(new
         {
@@ -131,6 +160,28 @@ public class StockTransferController : MyController
             .FirstOrDefault(s => s.Id == id);
 
         if (doc == null) return NotFound($"Stock Transfer {id} not found");
+
+        // Once the stock has moved, what moved is history: only the descriptive fields can still change.
+        // (Transfers saved before transfers moved stock have no movements and stay fully editable.)
+        if (_db.Set<StockLedger>().Any(l => l.BaseDocType == "StockTransfer" && l.BaseDocEntry == id))
+        {
+            if (MovesDifferently(doc, request))
+                return BadRequest($"{doc.DocNo} has already moved its stock, so its items, quantities, warehouses and posting date can't change. " +
+                                  "Make another transfer to move the stock back, then a new one with the right details.");
+            doc.DocumentDate   = request.DocumentDate;
+            doc.CardCode       = request.CardCode;
+            doc.CardName       = request.CardName;
+            doc.ContactPerson  = request.ContactPerson;
+            doc.ShipTo         = request.ShipTo;
+            doc.ReferencedDoc  = request.ReferencedDoc;
+            doc.SalesEmployee  = request.SalesEmployee;
+            doc.JournalRemarks = request.JournalRemarks;
+            doc.Remarks        = request.Remarks;
+            doc.UpdatedAt      = DateTime.UtcNow;
+            doc.VersionNum    += 1;
+            _repository.Commit();
+            return NoContent();
+        }
 
         if (request.FromWarehouse == request.ToWarehouse)
             return BadRequest("From Warehouse and To Warehouse must be different");
@@ -252,6 +303,40 @@ public class StockTransferController : MyController
     // ═══════════════════════════════════════════════════════════════
     // HELPERS
     // ═══════════════════════════════════════════════════════════════
+
+    // Everything that can be refused up front, with the warehouse and item codes put in their stored spelling.
+    private async Task<string?> CheckLinesAsync(IEnumerable<StockTransferLine> lines)
+    {
+        var stocked    = await _inventoryPosting.StockedItemsAsync(lines.Select(l => l.ItemNo));
+        var warehouses = await _db.Set<WarehouseEntity>().Select(w => w.Code).ToListAsync();
+        foreach (var line in lines)
+        {
+            if (line.Quantity <= 0) return $"Line {line.LineNum}: the quantity must be above zero.";
+            if (!stocked.Contains(line.ItemNo)) return $"Line {line.LineNum}: {line.ItemNo} isn't an item kept in stock, so it can't be transferred.";
+            foreach (var code in new[] { line.FromWarehouse, line.ToWarehouse })
+                if (!warehouses.Any(w => SameCode(w, code))) return $"Line {line.LineNum}: warehouse '{code}' does not exist.";
+            line.FromWarehouse = warehouses.First(w => SameCode(w, line.FromWarehouse));
+            line.ToWarehouse   = warehouses.First(w => SameCode(w, line.ToWarehouse));
+            if (line.FromWarehouse == line.ToWarehouse) return $"Line {line.LineNum}: From Warehouse and To Warehouse must be different.";
+        }
+        return null;
+    }
+
+    private static bool SameCode(string? a, string? b) =>
+        string.Equals(a?.Trim(), b?.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private static bool MovesDifferently(StockTransfer doc, StockTransferUpdateRequest request)
+    {
+        var old = doc.Lines.OrderBy(l => l.LineNum).ToList();
+        // A plain date from the screen has no time zone and is stored as midnight UTC, so it is compared as it is.
+        static DateTime Day(DateTime d) => d.Kind == DateTimeKind.Local ? d.ToUniversalTime().Date : d.Date;
+        if (Day(doc.PostingDate) != Day(request.PostingDate) || old.Count != request.Lines.Count) return true;
+        return old.Zip(request.Lines).Any(p =>
+            !SameCode(p.First.ItemNo, p.Second.ItemNo) || p.First.Quantity != p.Second.Quantity
+            || !SameCode(p.First.FromWarehouse, string.IsNullOrEmpty(p.Second.FromWarehouse) ? request.FromWarehouse : p.Second.FromWarehouse)
+            || !SameCode(p.First.ToWarehouse, string.IsNullOrEmpty(p.Second.ToWarehouse) ? request.ToWarehouse : p.Second.ToWarehouse));
+    }
+
     private string GenerateDocNo()
     {
         var year   = DateTime.Now.Year;

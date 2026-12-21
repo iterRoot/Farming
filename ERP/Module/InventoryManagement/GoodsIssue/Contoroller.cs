@@ -125,13 +125,17 @@ public class GoodsIssueController : MyController
             _repository.Commit();
 
             // Track each issued line in the Inventory Journal (default warehouse).
+            var moved = new List<(string? ItemCode, decimal Cost)>();
             foreach (var line in entity.Lines)
             {
-                await _inventoryPosting.PostOutAsync(
+                var cost = await _inventoryPosting.PostOutAsync(
                     line.ItemCode, whs, line.Qty,
                     "Goods Issue", "GoodsIssue", entity.Id, docNo, postDate,
                     entity.CustomerCode, entity.CustomerName, batches: line.Batches, allowExpired: true);
+                moved.Add((line.ItemCode, cost));
             }
+            new StockCostJournal(_db).Create(StockCostJournal.Movement.Issue, "KGIE", entity.Id, docNo, postDate,
+                $"Goods Issue {docNo}", moved);
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
         }

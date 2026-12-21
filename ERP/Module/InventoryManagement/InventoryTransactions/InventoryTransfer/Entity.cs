@@ -65,6 +65,10 @@ public class StockTransfer : AuditableEntity
 // ═══════════════════════════════════════════════════════════════════
 public class StockTransferLine : AuditableEntity
 {
+    // Batch / serial numbers entered for this line — used when the transfer moves stock; not stored on the line.
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public List<KamnttraApi.Modules.InventoryManagement.InventoryJournal.BatchLine>? Batches { get; set; }
+
     public int      StockTransferId    { get; set; }
     public int      LineNum            { get; set; }
 

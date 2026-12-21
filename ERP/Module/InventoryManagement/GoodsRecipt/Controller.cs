@@ -125,13 +125,19 @@ public class GoodsReceiptController : MyController
             _repository.Commit();
 
             // Track each received line in the Inventory Journal (default warehouse).
+            // The journal takes the value the ledger recorded: a standard-cost item enters at its
+            // standard, whatever price was typed.
+            var moved = new List<(string? ItemCode, decimal Cost)>();
             foreach (var line in entity.Lines)
             {
-                await _inventoryPosting.PostInAsync(
+                var cost = await _inventoryPosting.PostInAsync(
                     line.ItemCode, whs, line.Qty, line.Price,
                     "Goods Receipt", "GoodsReceipt", entity.Id, docNo, postDate,
                     entity.CustomerCode, entity.CustomerName, batches: line.Batches);
+                moved.Add((line.ItemCode, cost));
             }
+            new StockCostJournal(_db).Create(StockCostJournal.Movement.Receipt, "KGRC", entity.Id, docNo, postDate,
+                $"Goods Receipt {docNo}", moved);
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
         }

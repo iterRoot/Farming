@@ -287,7 +287,8 @@ public class DeliveryController : ControllerBase  // ✅ DeliveryController
         if (je != null) je.BaseDocEntry = delivery.Id;
 
         var stockDate = delivery.PostingDate ?? delivery.DeliveryDate ?? DateTime.UtcNow;
-        foreach (var line in delivery.Items)
+        var stocked = await _inventoryPosting.StockedItemsAsync(delivery.Items.Select(l => l.ItemCode));
+        foreach (var line in delivery.Items.Where(l => stocked.Contains(l.ItemCode ?? "")))   // services move no stock
         {
             await _inventoryPosting.PostOutAsync(
                 line.ItemCode!, line.WhsCode!, line.Quantity,

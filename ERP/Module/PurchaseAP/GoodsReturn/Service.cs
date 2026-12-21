@@ -47,6 +47,13 @@ public class GoodsReturnJournalService : IGoodsReturnJournalService
             throw new InvalidOperationException(
                 $"Cannot post Goods Return {goodsReturn.DocNum}: goods value is {goodsValue}");
 
+        // Services and non-stock items were expensed when received, so they come back off that expense.
+        var accounts   = new PurchaseLineAccounts(_db, _resolver);
+        var weights    = goodsReturn.Items.Select(l => (l.ItemCode, Weight: l.Total > 0 ? l.Total : l.Quantity * l.Price)).ToList();
+        var stockItems = accounts.Items(weights.Select(w => w.ItemCode)).Values.Where(PurchaseLineAccounts.IsStocked).Select(i => i.ItemCode).ToHashSet();
+        var expensed   = accounts.NonStockShare(gl, goodsValue, weights);
+        var stockValue = goodsValue - expensed.Sum(e => e.Amount);
+
         var postingDate = goodsReturn.PostingDate ?? DateTime.UtcNow;
 
         var je = new JournalEntry
@@ -95,8 +102,10 @@ public class GoodsReturnJournalService : IGoodsReturnJournalService
             InActive    = false,
         });
 
+        PurchaseLineAccounts.AddLines(je, expensed, debit: false, ref lineNum, goodsReturn.DocNum);
+
         // Cr Inventory — goods returned to vendor, leave stock at cost
-        je.Lines.Add(new JournalEntryLine
+        if (stockValue != 0) je.Lines.Add(new JournalEntryLine
         {
             LineNum     = lineNum++,
             AccountCode = inventoryCode,
@@ -104,9 +113,9 @@ public class GoodsReturnJournalService : IGoodsReturnJournalService
             CardCode    = null,
             CardName    = null,
             Debit       = 0,
-            Credit      = goodsValue,
+            Credit      = stockValue,
             DebitLC     = 0,
-            CreditLC    = goodsValue,
+            CreditLC    = stockValue,
             DebitFC     = 0,
             CreditFC    = 0,
             LineMemo    = $"Inventory returned — {goodsReturn.DocNum}",
@@ -117,7 +126,7 @@ public class GoodsReturnJournalService : IGoodsReturnJournalService
 
         // Inventory is credited on each line's item-group account when an override is set.
         GLAccountResolver.SplitLine(je, l => l.AccountName == "Inventory",
-            _resolver.SplitByItemGroup("InventoryAccount", inventoryCode, goodsValue, goodsReturn.Items.Select(l => (l.ItemCode, l.Total > 0 ? l.Total : l.Quantity * l.Price))));
+            _resolver.SplitByItemGroup("InventoryAccount", inventoryCode, stockValue, weights.Where(w => stockItems.Contains(w.ItemCode ?? ""))));
 
         var totalDr = je.Lines.Sum(l => l.Debit);
         var totalCr = je.Lines.Sum(l => l.Credit);

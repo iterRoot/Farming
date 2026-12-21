@@ -32,11 +32,15 @@ public class DeliveryJournalService : IDeliveryJournalService
             .Where(i => itemIds.Contains(i.Id))
             .ToDictionary(i => i.Id);
 
+        // Services and non-stock items carry no inventory cost, so they have no part in this entry.
+        var goods = delivery.Items
+            .Where(l => itemById.TryGetValue(l.ItemId, out var i) && PurchaseAP.PurchaseLineAccounts.IsStocked(i)).ToList();
+
         // Cost of what leaves stock, by the item's valuation method (average / standard /
         // FIFO layers). Lines of the same item and warehouse are costed together so FIFO
         // layers aren't counted twice; each line then carries the group's unit cost.
         var unitCostByLine = new Dictionary<DeliveryLine, decimal>();
-        foreach (var g in delivery.Items.Where(l => !string.IsNullOrWhiteSpace(l.ItemCode) && l.Quantity > 0)
+        foreach (var g in goods.Where(l => !string.IsNullOrWhiteSpace(l.ItemCode) && l.Quantity > 0)
                      .GroupBy(l => (l.ItemCode!.ToUpperInvariant(), (l.WhsCode ?? "").ToUpperInvariant())))
         {
             var first = g.First();
@@ -47,7 +51,7 @@ public class DeliveryJournalService : IDeliveryJournalService
 
         bool usedSalesFallback = false;
         var lineCost = new Dictionary<DeliveryLine, decimal>();
-        decimal totalCost = delivery.Items.Sum(l =>
+        decimal totalCost = goods.Sum(l =>
         {
             var cost = unitCostByLine.TryGetValue(l, out var uc) ? uc : 0m;
             if (cost <= 0 && itemById.TryGetValue(l.ItemId, out var it)) cost = it.PurchasePrice;
@@ -134,7 +138,7 @@ public class DeliveryJournalService : IDeliveryJournalService
         });
 
         // Cost of goods sold and inventory follow each line's item group when overrides are set.
-        var costLines = delivery.Items.Select(l => (l.ItemCode, lineCost.GetValueOrDefault(l))).ToList();
+        var costLines = goods.Select(l => (l.ItemCode, lineCost.GetValueOrDefault(l))).ToList();
         GLAccountResolver.SplitLine(je, l => l.AccountName == "Cost of Goods Sold", _resolver.SplitByItemGroup("CostOfGoodsSold", cogsCode, totalCost, costLines));
         GLAccountResolver.SplitLine(je, l => l.AccountName == "Inventory", _resolver.SplitByItemGroup("InventoryAccount", invCode, totalCost, costLines));
 

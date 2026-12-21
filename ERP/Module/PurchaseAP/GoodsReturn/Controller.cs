@@ -239,7 +239,8 @@ public class GoodsReturnController : ControllerBase
         je.BaseDocEntry = gr.Id;
 
         var stockDate = gr.PostingDate ?? DateTime.UtcNow;
-        foreach (var line in gr.Items)
+        var stocked = await _inventoryPosting.StockedItemsAsync(gr.Items.Select(l => l.ItemCode));
+        foreach (var line in gr.Items.Where(l => stocked.Contains(l.ItemCode ?? "")))   // services move no stock
         {
             await _inventoryPosting.PostOutAsync(
                 line.ItemCode!, line.WhsCode!, line.Quantity,

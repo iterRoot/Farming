@@ -254,13 +254,17 @@ public class ARCreditNoteController : ControllerBase  // ✅ renamed
         // from a Return, which already received them. Returns come back at the
         // item's current average cost, so the average is left undisturbed.
         var stockDate = cn.PostingDate ?? DateTime.UtcNow;
-        foreach (var line in cn.Items.Where(l => !IsBasedOnReturn(l)))
+        var stocked = await _inventoryPosting.StockedItemsAsync(cn.Items.Select(l => l.ItemCode));
+        var moved = new List<(string? ItemCode, decimal Cost)>();
+        foreach (var line in cn.Items.Where(l => !IsBasedOnReturn(l) && stocked.Contains(l.ItemCode ?? "")))
         {
-            await _inventoryPosting.PostReturnInAsync(
+            var cost = await _inventoryPosting.PostReturnInAsync(
                 line.ItemCode!, line.WhsCode!, line.Quantity,
                 "AR Credit Note", "ARCreditNote", cn.Id, cn.DocNum, stockDate,
                 customer.Code, customer.CardName, batches: line.Batches);
+            moved.Add((line.ItemCode, cost));
         }
+        new StockCostJournal(_db).AddLines(je, StockCostJournal.Movement.SaleReturn, cn.DocNum, moved);
 
         await _db.SaveChangesAsync();
         return (je.Id, je.JrnlNo);

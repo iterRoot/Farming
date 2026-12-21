@@ -236,19 +236,25 @@ public class ReturnController : ControllerBase  // ✅ ReturnController
         return Ok(new { message = "Return rejected", docNum = Return.DocNum });
     }
 
-    /// <summary>Brings returned goods back into stock at current average cost.
-    /// Shared by Create (non-draft) and Post (draft → open) so both post
+    /// <summary>Brings returned goods back into stock at current average cost and
+    /// moves that cost back from Cost of Goods Sold to Inventory (the reverse of
+    /// the Delivery). Shared by Create (non-draft) and Post (draft → open) so both post
     /// identically.</summary>
     private async Task PostReturnAsync(Return Return, BPEntity customer)
     {
         var stockDate = Return.PostingDate ?? DateTime.UtcNow;
-        foreach (var line in Return.Items)
+        var stocked = await _inventoryPosting.StockedItemsAsync(Return.Items.Select(l => l.ItemCode));
+        var moved = new List<(string? ItemCode, decimal Cost)>();
+        foreach (var line in Return.Items.Where(l => stocked.Contains(l.ItemCode ?? "")))
         {
-            await _inventoryPosting.PostReturnInAsync(
+            var cost = await _inventoryPosting.PostReturnInAsync(
                 line.ItemCode!, line.WhsCode!, line.Quantity,
                 "Return", "Return", Return.Id, Return.DocNum, stockDate,
                 customer.Code, customer.CardName, batches: line.Batches);
+            moved.Add((line.ItemCode, cost));
         }
+        new StockCostJournal(_db).Create(StockCostJournal.Movement.SaleReturn, "KARE", Return.Id, Return.DocNum,
+            stockDate, $"Return {Return.DocNum} — goods returned by {customer.CardName}", moved);
 
         await _db.SaveChangesAsync();
     }

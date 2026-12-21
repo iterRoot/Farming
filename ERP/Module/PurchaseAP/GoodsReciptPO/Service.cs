@@ -53,7 +53,7 @@ public class GoodsReceiptPOJournalService : IGoodsReceiptPOJournalService
         // it is a price difference, not inventory.
         var codes = receipt.Lines.Select(l => l.ItemCode).Where(c => c != null).Distinct().ToList();
         var stdItems = _db.Set<ItemsMaster>()
-            .Where(i => codes.Contains(i.ItemCode))
+            .Where(i => codes.Contains(i.ItemCode)).AsEnumerable().Where(PurchaseLineAccounts.IsStocked)
             .ToDictionary(i => i.ItemCode, i => (i.ValuationMethod, i.ItemCost));
         var variance = Math.Round(receipt.Lines.Sum(l =>
             l.ItemCode != null && stdItems.TryGetValue(l.ItemCode, out var it)
@@ -68,8 +68,25 @@ public class GoodsReceiptPOJournalService : IGoodsReceiptPOJournalService
         var reserved   = accounts.ReserveUnitValues(receipt.Lines
             .Where(l => PurchaseLineAccounts.IsFromReserveInvoice(l.BaseEntry, l.BaseType)).Select(l => l.BaseEntry));
         var weightSum  = receipt.Lines.Sum(l => l.Quantity * l.Price);
+
+        // Services and non-stock items don't go into stock. A reserve invoice posts them straight to
+        // Purchase Expense, so receiving them afterwards has nothing left to record.
+        bool AlreadyExpensed(GoodsReceiptPOLine l) =>
+            PurchaseLineAccounts.IsFromReserveInvoice(l.BaseEntry, l.BaseType) && l.ItemCode != null && !stdItems.ContainsKey(l.ItemCode);
+        var skippedWeight = receipt.Lines.Where(AlreadyExpensed).Sum(l => l.Quantity * l.Price);
+        if (skippedWeight > 0)
+        {
+            goodsValue -= Math.Round(goodsValue * skippedWeight / weightSum, 2);
+            weightSum  -= skippedWeight;
+            if (weightSum <= 0)
+                throw new InvalidOperationException(
+                    $"Cannot post Goods Receipt PO {receipt.DocNum}: it only has services that were already expensed by their A/P Reserve Invoice.");
+        }
+        var posted     = receipt.Lines.Where(l => !AlreadyExpensed(l)).ToList();
+        var expensed   = accounts.NonStockShare(gl, goodsValue, posted.Select(l => (l.ItemCode, l.Quantity * l.Price)));
+        var stockValue = goodsValue - variance - expensed.Sum(e => e.Amount);   // what goes into Inventory
         var reserveGap = 0m;
-        foreach (var l in receipt.Lines.Where(l => PurchaseLineAccounts.IsFromReserveInvoice(l.BaseEntry, l.BaseType)))
+        foreach (var l in posted.Where(l => PurchaseLineAccounts.IsFromReserveInvoice(l.BaseEntry, l.BaseType)))
         {
             var invoiced = PurchaseLineAccounts.ClearingValueOf(reserved, l.BaseEntry, l.ItemCode, l.Quantity);
             if (invoiced == null || weightSum <= 0) continue;
@@ -111,17 +128,20 @@ public class GoodsReceiptPOJournalService : IGoodsReceiptPOJournalService
 
         int lineNum = 1;
 
+        // Dr Purchase Expense — services and non-stock items, which don't go into stock
+        PurchaseLineAccounts.AddLines(je, expensed, debit: true, ref lineNum, receipt.DocNum);
+
         // Dr Inventory — goods received into stock, at cost
-        je.Lines.Add(new JournalEntryLine
+        if (stockValue != 0) je.Lines.Add(new JournalEntryLine
         {
             LineNum     = lineNum++,
             AccountCode = inventoryCode,
             AccountName = "Inventory",
             CardCode    = null,
             CardName    = null,
-            Debit       = goodsValue - variance,
+            Debit       = stockValue,
             Credit      = 0,
-            DebitLC     = goodsValue - variance,
+            DebitLC     = stockValue,
             CreditLC    = 0,
             DebitFC     = 0,
             CreditFC    = 0,
@@ -175,7 +195,8 @@ public class GoodsReceiptPOJournalService : IGoodsReceiptPOJournalService
 
         // Inventory is debited on each line's item-group account when an override is set.
         GLAccountResolver.SplitLine(je, l => l.AccountName == "Inventory",
-            _resolver.SplitByItemGroup("InventoryAccount", inventoryCode, goodsValue - variance, receipt.Lines.Select(l => (l.ItemCode, l.Quantity * l.Price))));
+            _resolver.SplitByItemGroup("InventoryAccount", inventoryCode, stockValue, receipt.Lines
+                .Where(l => l.ItemCode != null && stdItems.ContainsKey(l.ItemCode)).Select(l => (l.ItemCode, l.Quantity * l.Price))));
 
         var totalDr = je.Lines.Sum(l => l.Debit);
         var totalCr = je.Lines.Sum(l => l.Credit);

@@ -35,9 +35,10 @@ public enum PurchaseLineRole
 /// <summary>
 /// One document line as the posting sees it. <c>ClearingValue</c> is, for a line copied from a
 /// goods document, what that document put on GR/IR for this line's quantity; null when unknown.
+/// <c>StockValue</c> is, for goods leaving stock on this document, what the stock ledger valued them at.
 /// </summary>
 public record PurchaseLine(string? ItemCode, decimal Quantity, decimal Price, decimal Total, PurchaseLineRole StockRole,
-    decimal? ClearingValue = null);
+    decimal? ClearingValue = null, decimal? StockValue = null);
 
 /// <summary>One amount to post. <c>Name</c> is the journal line's AccountName.</summary>
 public record PurchaseAmount(string Name, string Account, decimal Amount);
@@ -201,7 +202,25 @@ public class PurchaseLineAccounts
             }
         }
 
-        if (shares.TryGetValue(PurchaseLineRole.Inventory, out var inventory) && inventory != 0)
+        // Goods that left stock on this document (A/P Credit Memo) come off Inventory at the cost the
+        // stock ledger took them out at; what the vendor credits above or below that is a price difference.
+        var outLines = lines.Where(l => l.StockRole == PurchaseLineRole.Inventory && l.StockValue.HasValue).ToList();
+        if (outLines.Count > 0)
+        {
+            var credited = shares.GetValueOrDefault(PurchaseLineRole.Inventory);
+            var value    = Math.Round(outLines.Sum(l => l.StockValue!.Value), 2);
+            if (value != 0)
+            {
+                var code = Need(gl.InventoryAccount, "Inventory", "stock items returned to the vendor on a credit memo");
+                foreach (var (account, amount) in _resolver.SplitByItemGroup("InventoryAccount", code, value,
+                             outLines.Select(l => (l.ItemCode, l.StockValue!.Value))))
+                    result.Add(new PurchaseAmount(InventoryName, account, amount));
+            }
+            if (credited - value != 0)
+                result.Add(new PurchaseAmount(PriceDiffName,
+                    Need(gl.PriceDifference, "Price Difference", "stock items credited at a price different from their cost"), credited - value));
+        }
+        else if (shares.TryGetValue(PurchaseLineRole.Inventory, out var inventory) && inventory != 0)
         {
             var code = Need(gl.InventoryAccount, "Inventory", "stock items invoiced without a goods receipt");
             var stockLines = weighted.Where(x => x.Line.StockRole == PurchaseLineRole.Inventory).ToList();
@@ -235,6 +254,24 @@ public class PurchaseLineAccounts
         }
 
         return result.Where(r => r.Amount != 0).ToList();
+    }
+
+    /// <summary>
+    /// Services and non-stock items on a goods document (Goods Receipt PO, Goods Return) never enter
+    /// stock, so their share of <paramref name="net"/> is Purchase Expense instead of Inventory. The
+    /// GR/IR side is the same for both, so an invoice or credit memo copied from it clears as usual.
+    /// </summary>
+    public List<PurchaseAmount> NonStockShare(GLAccountDetermination gl, decimal net, IEnumerable<(string? ItemCode, decimal Weight)> lines)
+    {
+        var all   = lines.Where(l => l.Weight > 0).ToList();
+        var items = Items(all.Select(l => l.ItemCode));
+        var other = all.Where(l => l.ItemCode != null && items.TryGetValue(l.ItemCode, out var it) && !IsStocked(it)).ToList();
+        if (other.Count == 0) return new();
+
+        var amount = other.Count == all.Count ? net : Math.Round(net * other.Sum(l => l.Weight) / all.Sum(l => l.Weight), 2);
+        var code   = Need(gl.PurchaseExpense, "Purchase Expense", "services and non-stock items");
+        return _resolver.SplitByItemGroup("PurchaseExpense", code, amount, other)
+            .Where(a => a.Amount != 0).Select(a => new PurchaseAmount(ExpenseName, a.Account, a.Amount)).ToList();
     }
 
     /// <summary>

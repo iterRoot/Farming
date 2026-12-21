@@ -6,7 +6,7 @@ namespace KamnttraApi.Modules.PurchaseAP.APCreditNote;
 
 public interface IAPCreditNoteJournalService
 {
-    JournalEntry CreateJournalEntry(APCreditNote creditNote, BPEntity vendor);
+    JournalEntry CreateJournalEntry(APCreditNote creditNote, BPEntity vendor, IReadOnlyDictionary<APCreditNoteLine, decimal> stockValues);
 }
 
 public class APCreditNoteJournalService : IAPCreditNoteJournalService
@@ -20,7 +20,7 @@ public class APCreditNoteJournalService : IAPCreditNoteJournalService
         _resolver = resolver;
     }
 
-    public JournalEntry CreateJournalEntry(APCreditNote creditNote, BPEntity vendor)
+    public JournalEntry CreateJournalEntry(APCreditNote creditNote, BPEntity vendor, IReadOnlyDictionary<APCreditNoteLine, decimal> stockValues)
     {
         var gl = _db.Set<GLAccountDetermination>().FirstOrDefault()
                  ?? throw new InvalidOperationException(
@@ -93,18 +93,18 @@ public class APCreditNoteJournalService : IAPCreditNoteJournalService
         });
 
         // Cr, net of tax, per line: GR/IR clearing for lines copied from a Goods Return (the
-        // return already took the stock out and debited clearing); Purchase Expense otherwise,
-        // since a credit note moves no stock.
+        // return already took the stock out and debited clearing); Inventory for the stock this
+        // credit memo takes out itself (stockValues); Purchase Expense for everything else.
         // Returned lines clear GR/IR at the return's value; a different credit price goes to Price Difference.
         static bool FromReturn(APCreditNoteLine l) =>
             l.BaseEntry.HasValue && string.Equals(l.BaseType, "GoodsReturn", StringComparison.OrdinalIgnoreCase);
         var accounts = new PurchaseLineAccounts(_db, _resolver);
-        var items    = accounts.Items(creditNote.Items.Select(l => l.ItemCode));
         var returned = accounts.ReturnUnitValues(creditNote.Items.Where(FromReturn).Select(l => l.BaseEntry));
         var lines    = creditNote.Items.Select(l => new PurchaseLine(l.ItemCode, l.Quantity, l.Price, l.Total,
-            PurchaseLineAccounts.RoleOf(l.ItemCode != null && items.TryGetValue(l.ItemCode, out var it) ? it : null,
-                FromReturn(l), PurchaseLineRole.Expense),
-            FromReturn(l) ? PurchaseLineAccounts.ClearingValueOf(returned, l.BaseEntry, l.ItemCode, l.Quantity) : null)).ToList();
+            FromReturn(l) ? PurchaseLineRole.Clearing
+                : stockValues.ContainsKey(l) ? PurchaseLineRole.Inventory : PurchaseLineRole.Expense,
+            FromReturn(l) ? PurchaseLineAccounts.ClearingValueOf(returned, l.BaseEntry, l.ItemCode, l.Quantity) : null,
+            stockValues.TryGetValue(l, out var value) ? value : null)).ToList();
         PurchaseLineAccounts.AddLines(je, accounts.Split(gl, netExpense, lines), debit: false, ref lineNum, creditNote.DocNum);
 
         // Cr Input VAT — reverse the tax, only when there is tax

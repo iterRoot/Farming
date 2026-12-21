@@ -103,6 +103,9 @@ public class StockTransferUpdateRequest
 // ═══════════════════════════════════════════════════════════════════
 public class StockTransferLineRequest
 {
+    // Which batches / serial numbers move; required for items managed by them.
+    public List<KamnttraApi.Modules.InventoryManagement.InventoryJournal.BatchLine>? Batches { get; set; }
+
     public int      LineNum         { get; set; }
     public string   ItemNo          { get; set; } = null!;
     public string?  ItemDescription { get; set; }

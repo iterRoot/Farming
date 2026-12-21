@@ -64,6 +64,8 @@ public static class PostingPeriodDocMap
 
         // Inventory
         ("/GoodsReceipt", "Inventory"),
+        ("/GoodsIssue", "Inventory"),
+        ("/StockTransfer", "Inventory"),
         ("/InventoryJournal", "Inventory"),
         ("/StockRevaluation", "Inventory"),
 

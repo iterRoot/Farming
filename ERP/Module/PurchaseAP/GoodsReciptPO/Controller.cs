@@ -309,7 +309,8 @@ public class GoodsReceiptPOController : ControllerBase
 
         var whsCode = await _inventoryPosting.GetDefaultWarehouseCodeAsync();
         var stockDate = gr.PostingDate ?? gr.DocDate ?? DateTime.UtcNow;
-        foreach (var line in gr.Lines)
+        var stocked = await _inventoryPosting.StockedItemsAsync(gr.Lines.Select(l => l.ItemCode));
+        foreach (var line in gr.Lines.Where(l => stocked.Contains(l.ItemCode ?? "")))   // services move no stock
         {
             await _inventoryPosting.PostInAsync(
                 line.ItemCode!, whsCode, line.Quantity, line.Price,

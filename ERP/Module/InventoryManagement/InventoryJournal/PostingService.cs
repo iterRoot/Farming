@@ -30,18 +30,36 @@ public interface IInventoryPostingService
     /// </summary>
     Task<string> ResolveWarehouseCodeAsync(string? requested);
 
-    Task PostInAsync(string itemCode, string whsCode, decimal qty, decimal unitCost,
+    /// <summary>Posts stock in and returns the value it was recorded at (quantity × standard for standard-cost items).</summary>
+    Task<decimal> PostInAsync(string itemCode, string whsCode, decimal qty, decimal unitCost,
         string transType, string baseDocType, int baseDocEntry, string? baseDocNum, DateTime postingDate,
         string? cardCode = null, string? cardName = null, IReadOnlyList<BatchLine>? batches = null);
 
     /// <summary>
     /// Brings returned goods back into stock at the item's current moving-average
     /// cost, so a return does not move the average. Never post a return at the
-    /// selling price — that would inflate the item's cost.
+    /// selling price — that would inflate the item's cost. Returns the value the
+    /// goods came back at, for the journal entry.
     /// </summary>
-    Task PostReturnInAsync(string itemCode, string whsCode, decimal qty,
+    Task<decimal> PostReturnInAsync(string itemCode, string whsCode, decimal qty,
         string transType, string baseDocType, int baseDocEntry, string? baseDocNum, DateTime postingDate,
         string? cardCode = null, string? cardName = null, IReadOnlyList<BatchLine>? batches = null);
+
+    /// <summary>
+    /// Moves stock between two warehouses at the cost it already carries: the item's average (or
+    /// standard) doesn't change, and FIFO layers keep their date and cost. The inventory value as a
+    /// whole is unchanged, so there is nothing to post to the G/L. Throws when the source warehouse
+    /// holds less than <paramref name="qty"/>.
+    /// </summary>
+    Task PostTransferAsync(string itemCode, string fromWhs, string toWhs, decimal qty,
+        string transType, string baseDocType, int baseDocEntry, string? baseDocNum, DateTime postingDate,
+        IReadOnlyList<BatchLine>? batches = null);
+
+    /// <summary>
+    /// The items among <paramref name="itemCodes"/> that are carried in stock. Services and items with
+    /// "Stock Item" switched off are left out: documents must not move stock for them.
+    /// </summary>
+    Task<HashSet<string>> StockedItemsAsync(IEnumerable<string?> itemCodes);
 
     /// <summary>Posts stock out and returns the total cost the movement was valued at.</summary>
     Task<decimal> PostOutAsync(string itemCode, string whsCode, decimal qty,
@@ -144,17 +162,24 @@ public class InventoryPostingService : IInventoryPostingService
         return code;
     }
 
-    public Task PostInAsync(string itemCode, string whsCode, decimal qty, decimal unitCost,
+    public async Task<HashSet<string>> StockedItemsAsync(IEnumerable<string?> itemCodes)
+    {
+        var codes = itemCodes.Where(c => !string.IsNullOrEmpty(c)).Distinct().ToList();
+        var items = await _db.Set<ItemsMaster>().Where(i => codes.Contains(i.ItemCode)).ToListAsync();
+        return items.Where(PurchaseAP.PurchaseLineAccounts.IsStocked).Select(i => i.ItemCode).ToHashSet();
+    }
+
+    public Task<decimal> PostInAsync(string itemCode, string whsCode, decimal qty, decimal unitCost,
         string transType, string baseDocType, int baseDocEntry, string? baseDocNum, DateTime postingDate,
         string? cardCode = null, string? cardName = null, IReadOnlyList<BatchLine>? batches = null)
         => PostInCore(itemCode, whsCode, qty, unitCost, transType, baseDocType, baseDocEntry, baseDocNum, postingDate,
             cardCode, cardName, batches, BatchFlow.In);
 
-    private async Task PostInCore(string itemCode, string whsCode, decimal qty, decimal unitCost,
+    private async Task<decimal> PostInCore(string itemCode, string whsCode, decimal qty, decimal unitCost,
         string transType, string baseDocType, int baseDocEntry, string? baseDocNum, DateTime postingDate,
         string? cardCode, string? cardName, IReadOnlyList<BatchLine>? batches, BatchFlow flow)
     {
-        if (qty <= 0) return;
+        if (qty <= 0) return 0m;
 
         var item = await _db.Set<ItemsMaster>().FirstOrDefaultAsync(i => i.ItemCode == itemCode)
                    ?? throw new InvalidOperationException($"Item {itemCode} not found.");
@@ -193,9 +218,13 @@ public class InventoryPostingService : IInventoryPostingService
         }
         else
         {
-            // Moving-average cost: blend the incoming lot's cost into the item's average.
+            // Moving-average cost: blend the incoming lot's cost into the item's average. The item has
+            // one cost for all warehouses, so it blends with everything on hand, not just with what
+            // this warehouse holds (otherwise a receipt into an empty warehouse re-prices all stock).
             var currentCost = item.ItemCost;
-            var newAvgCost  = newQty == 0 ? unitCost : ((currentQty * currentCost) + (qty * unitCost)) / newQty;
+            var onHand      = await OnHandAsync(itemCode);
+            var newAvgCost  = onHand + qty == 0 ? unitCost : ((onHand * currentCost) + (qty * unitCost)) / (onHand + qty);
+            if (newAvgCost < 0) newAvgCost = unitCost;   // oversold stock can push the blend below zero
             item.ItemCost   = newAvgCost;
             ledgerUnit      = unitCost;
             valueBalance    = newQty * newAvgCost;
@@ -229,20 +258,107 @@ public class InventoryPostingService : IInventoryPostingService
         });
 
         await _batches.ApplyAsync(item, whsCode, batches, flow, postingDate, transType, baseDocType, baseDocEntry, baseDocNum, cardCode);
+        return qty * ledgerUnit;
     }
 
-    public async Task PostReturnInAsync(string itemCode, string whsCode, decimal qty,
+    public async Task<decimal> PostReturnInAsync(string itemCode, string whsCode, decimal qty,
         string transType, string baseDocType, int baseDocEntry, string? baseDocNum, DateTime postingDate,
         string? cardCode = null, string? cardName = null, IReadOnlyList<BatchLine>? batches = null)
     {
-        if (qty <= 0) return;
+        if (qty <= 0) return 0m;
 
         var item = await _db.Set<ItemsMaster>().FirstOrDefaultAsync(i => i.ItemCode == itemCode)
                    ?? throw new InvalidOperationException($"Item {itemCode} not found.");
 
         // Returning at the current average leaves the average unchanged.
-        await PostInCore(itemCode, whsCode, qty, item.ItemCost,
+        return await PostInCore(itemCode, whsCode, qty, item.ItemCost,
             transType, baseDocType, baseDocEntry, baseDocNum, postingDate, cardCode, cardName, batches, BatchFlow.ReturnIn);
+    }
+
+    public async Task PostTransferAsync(string itemCode, string fromWhs, string toWhs, decimal qty,
+        string transType, string baseDocType, int baseDocEntry, string? baseDocNum, DateTime postingDate,
+        IReadOnlyList<BatchLine>? batches = null)
+    {
+        if (qty <= 0) return;
+
+        var item = await _db.Set<ItemsMaster>().FirstOrDefaultAsync(i => i.ItemCode == itemCode)
+                   ?? throw new InvalidOperationException($"Item {itemCode} not found.");
+        var from = await GetOrCreateBalanceAsync(itemCode, fromWhs);
+        if (from.Balance < qty)
+            throw new InvalidOperationException(
+                $"Warehouse {fromWhs} has {from.Balance:0.####} of {itemCode}, so {qty:0.####} can't be moved out of it.");
+
+        // Expired batches may be moved (to a quarantine warehouse, for example); they still can't be sold.
+        var batchError = await _batches.ValidateAsync(null, item, fromWhs, qty, batches, BatchFlow.WriteOff, postingDate);
+        if (batchError != null) throw new InvalidOperationException(batchError);
+
+        var to   = await GetOrCreateBalanceAsync(itemCode, toWhs);
+        var fifo = Valuation.Of(item.ValuationMethod) == Valuation.Fifo;
+
+        decimal total;
+        if (fifo)
+        {
+            // Each layer consumed at the source is reopened at the target with the same date and cost.
+            total = 0m;
+            var left = qty; var lastCost = item.ItemCost;
+            void Reopen(DateTime received, decimal q, decimal cost)
+            {
+                total += q * cost;
+                _db.Set<InventoryCostLayer>().Add(new InventoryCostLayer
+                {
+                    ItemCode = itemCode, WhsCode = toWhs, ReceivedDate = DateTime.SpecifyKind(received, DateTimeKind.Utc),
+                    SourceDocType = baseDocType, SourceDocEntry = baseDocEntry, SourceDocNum = baseDocNum,
+                    InitialQty = q, RemainingQty = q, UnitCost = cost, CreatedAt = DateTime.UtcNow,
+                });
+            }
+            foreach (var layer in OpenLayers(itemCode, fromWhs))
+            {
+                if (left <= 0) break;
+                var take = Math.Min(layer.RemainingQty, left);
+                layer.RemainingQty -= take;
+                left    -= take;
+                lastCost = layer.UnitCost;
+                Reopen(layer.ReceivedDate.ToUniversalTime(), take, layer.UnitCost);
+            }
+            if (left > 0) Reopen(postingDate.Date, left, lastCost);   // stock older than layering
+        }
+        else total = qty * item.ItemCost;
+
+        from.OutQty += qty; from.Balance -= qty; from.UpdatedAt = DateTime.UtcNow;
+        to.InQty    += qty; to.Balance   += qty; to.UpdatedAt   = DateTime.UtcNow;
+
+        void Ledger(InventoryBalance b, decimal inQty, decimal outQty) => _db.Set<InventoryJournal>().Add(new InventoryJournal
+        {
+            ItemCode     = itemCode,
+            WhsCode      = b.WhsCode,
+            PostingDate  = postingDate,
+            TransType    = transType,
+            BaseDocType  = baseDocType,
+            BaseDocEntry = baseDocEntry,
+            BaseDocNum   = baseDocNum,
+            InQty        = inQty,
+            OutQty       = outQty,
+            UnitCost     = total / qty,
+            TransValue   = inQty > 0 ? total : -total,
+            QtyBalance   = b.Balance,
+            ValueBalance = fifo ? OpenLayers(itemCode, b.WhsCode).Sum(l => l.RemainingQty * l.UnitCost) : b.Balance * item.ItemCost,
+            CreatedAt    = DateTime.UtcNow,
+            InActive     = false,
+        });
+        Ledger(from, 0, qty);
+        Ledger(to, qty, 0);
+
+        await _batches.ApplyAsync(item, fromWhs, batches, BatchFlow.WriteOff, postingDate, transType, baseDocType, baseDocEntry, baseDocNum, null);
+        await _batches.ApplyAsync(item, toWhs, batches, BatchFlow.ReturnIn, postingDate, transType, baseDocType, baseDocEntry, baseDocNum, null);
+    }
+
+    // Everything on hand across warehouses, including changes made earlier in this unit of work
+    // (tracked rows come back with their current values; new rows aren't in the database yet).
+    private async Task<decimal> OnHandAsync(string itemCode)
+    {
+        var set    = _db.Set<InventoryBalance>();
+        var fromDb = await set.Where(b => b.ItemsCode == itemCode).ToListAsync();
+        return fromDb.Union(set.Local.Where(b => b.Id == 0 && b.ItemsCode == itemCode)).Sum(b => b.Balance);
     }
 
     public async Task<decimal> PostOutAsync(string itemCode, string whsCode, decimal qty,
@@ -359,7 +475,10 @@ public class InventoryPostingService : IInventoryPostingService
 
     private async Task<InventoryBalance> GetOrCreateBalanceAsync(string itemCode, string whsCode)
     {
-        var balance = await _db.Set<InventoryBalance>()
+        // A row added by an earlier line of the same document isn't in the database yet.
+        var balance = _db.Set<InventoryBalance>().Local
+                          .FirstOrDefault(x => x.ItemsCode == itemCode && x.WhsCode == whsCode)
+                      ?? await _db.Set<InventoryBalance>()
             .FirstOrDefaultAsync(x => x.ItemsCode == itemCode && x.WhsCode == whsCode);
 
         if (balance != null) return balance;

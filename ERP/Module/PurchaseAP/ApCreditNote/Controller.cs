@@ -4,9 +4,11 @@ using Microsoft.EntityFrameworkCore;
 using KamnttraApi.Core;
 using KamnttraApi.Modules.Administration.ApprovalRequest;
 using KamnttraApi.Modules.Inventory.ItemsMaster;
+using KamnttraApi.Modules.InventoryManagement.InventoryJournal;
 using QuestPDF.Fluent;
 using BPEntity = KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster.BusinessPartnersMaster;
 using CompanyEntity = KamnttraApi.Modules.Company.Company;
+using ApInvoiceLine = KamnttraApi.Modules.PurchaseAP.APInvoice.APInvoiceLine;
 
 namespace KamnttraApi.Modules.PurchaseAP.APCreditNote;
 
@@ -19,9 +21,10 @@ public class APCreditNoteController : ControllerBase
     private readonly IAPCreditNoteJournalService _journalService;
     private readonly IApprovalGateService _approvalGate;
     private readonly IPrintLayoutRenderService _printLayout;
+    private readonly IInventoryPostingService _inventoryPosting;
 
-    public APCreditNoteController(MyDbContext db, IMapper mapper, IAPCreditNoteJournalService journalService, IApprovalGateService approvalGate, IPrintLayoutRenderService printLayout)
-    { _db = db; _mapper = mapper; _journalService = journalService; _approvalGate = approvalGate; _printLayout = printLayout; }
+    public APCreditNoteController(MyDbContext db, IMapper mapper, IAPCreditNoteJournalService journalService, IApprovalGateService approvalGate, IPrintLayoutRenderService printLayout, IInventoryPostingService inventoryPosting)
+    { _db = db; _mapper = mapper; _journalService = journalService; _approvalGate = approvalGate; _printLayout = printLayout; _inventoryPosting = inventoryPosting; }
 
     [HttpGet]
     public async Task<IActionResult> GetAll()
@@ -204,14 +207,49 @@ public class APCreditNoteController : ControllerBase
         return Ok(new { message = "AP Credit Note rejected", docNum = cn.DocNum });
     }
 
-    /// <summary>Creates the AP Credit Note's Journal Entry. Shared by Create
-    /// (non-draft) and Post (draft → open) so both post identically.</summary>
+    /// <summary>Sends the credited goods back out of stock and creates the AP Credit
+    /// Note's Journal Entry. Lines copied from a Goods Return already left stock there, and a
+    /// down payment never brought any in. Shared by Create (non-draft) and Post (draft → open)
+    /// so both post identically.</summary>
     private async Task<(int? jeId, string? jeNo)> PostCreditNoteAsync(APCreditNote cn, BPEntity vendor)
     {
-        var je = _journalService.CreateJournalEntry(cn, vendor);
+        var stockDate   = cn.PostingDate ?? DateTime.UtcNow;
+        var stocked     = await _inventoryPosting.StockedItemsAsync(cn.Items.Select(l => l.ItemCode));
+        var stockValues = new Dictionary<APCreditNoteLine, decimal>();
+        foreach (var line in cn.Items.Where(l => stocked.Contains(l.ItemCode ?? "") && !IsFrom(l, "GoodsReturn") && !IsFrom(l, "APDownPaymentInvoice")))
+        {
+            if (await _db.Set<ItemsMaster>().FirstAsync(i => i.ItemCode == line.ItemCode) is var item && BatchTracker.KindOf(item) is { } kind)
+                throw new InvalidOperationException(
+                    $"{item.ItemCode} is managed by {kind.ToLower()} numbers, which a credit memo can't record. " +
+                    "Send it back with a Goods Return first, then copy that return into the credit memo.");
+            stockValues[line] = await _inventoryPosting.PostOutAsync(
+                line.ItemCode!, await WarehouseOfAsync(line), line.Quantity,
+                "AP Credit Note", "APCreditNote", cn.Id, cn.DocNum, stockDate, vendor.Code, vendor.CardName);
+        }
+
+        var je = _journalService.CreateJournalEntry(cn, vendor, stockValues);
         je.BaseDocEntry = cn.Id;
         await _db.SaveChangesAsync();
         return (je.Id, je.JrnlNo);
+    }
+
+    private static bool IsFrom(APCreditNoteLine line, string baseType) =>
+        line.BaseEntry.HasValue && string.Equals(line.BaseType, baseType, StringComparison.OrdinalIgnoreCase);
+
+    // A credit memo line doesn't name a warehouse, so the goods leave the one its A/P Invoice brought them
+    // into. A Goods Receipt PO always receives into the default warehouse, whatever its invoice says.
+    private async Task<string> WarehouseOfAsync(APCreditNoteLine line)
+    {
+        string? whs = null;
+        if (IsFrom(line, "APInvoice"))
+        {
+            var invoiced = await _db.Set<ApInvoiceLine>()
+                .Where(l => l.APInvoiceId == line.BaseEntry && l.ItemCode == line.ItemCode)
+                .Select(l => new { l.WhsCode, l.BaseType }).FirstOrDefaultAsync();
+            if (invoiced != null && !string.Equals(invoiced.BaseType, "GoodsReceiptPO", StringComparison.OrdinalIgnoreCase))
+                whs = invoiced.WhsCode;
+        }
+        return await _inventoryPosting.ResolveWarehouseCodeAsync(whs);
     }
 
     [HttpPut("{id}")]

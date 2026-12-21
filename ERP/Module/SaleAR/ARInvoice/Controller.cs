@@ -357,14 +357,20 @@ public class ARInvoiceController : ControllerBase
         // already issued the goods, so posting here too would double-count
         // the stock. Standalone invoice lines (sold without a prior delivery)
         // are the ones that move stock.
+        // Services and non-stock items never move stock.
         var stockDate = invoice.PostingDate ?? DateTime.UtcNow;
-        foreach (var line in invoice.Items.Where(l => !IsBasedOnDelivery(l)))
+        var stocked = await _inventoryPosting.StockedItemsAsync(invoice.Items.Select(l => l.ItemCode));
+        var moved = new List<(string? ItemCode, decimal Cost)>();
+        foreach (var line in invoice.Items.Where(l => !IsBasedOnDelivery(l) && stocked.Contains(l.ItemCode ?? "")))
         {
-            await _inventoryPosting.PostOutAsync(
+            var cost = await _inventoryPosting.PostOutAsync(
                 line.ItemCode!, line.WhsCode!, line.Quantity,
                 "AR Invoice", "ARInvoice", invoice.Id, invoice.DocNum, stockDate,
                 customer.Code, customer.CardName, batches: line.Batches);
+            moved.Add((line.ItemCode, cost));
         }
+        // The goods sold here leave Inventory for Cost of Goods Sold, as a Delivery does for its own.
+        new StockCostJournal(_db).AddLines(je, StockCostJournal.Movement.Sale, invoice.DocNum, moved);
 
         await _db.SaveChangesAsync();
 

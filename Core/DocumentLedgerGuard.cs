@@ -62,15 +62,16 @@ public static class DocumentLedgerGuard
         ["ARDownPaymentInvoice"] = ("A/R Down Payment Invoice", "ADPI"),
         ["ARReserveInvoice"]     = ("A/R Reserve Invoice", "ARRI"),
         ["Delivery"]             = ("Delivery", "DLN"),
-        ["Return"]               = ("Return", null),
+        ["Return"]               = ("Return", "KARE"),
         ["APInvoice"]            = ("A/P Invoice", "APIN"),
         ["APCreditNote"]         = ("A/P Credit Memo", "APCN"),
         ["APDownPaymentInvoice"] = ("A/P Down Payment Invoice", "APDP"),
         ["APReserveInvoice"]     = ("A/P Reserve Invoice", "APRI"),
         ["GoodsReceiptPO"]       = ("Goods Receipt PO", "GRPO"),
         ["GoodsReturn"]          = ("Goods Return", "GRTN"),
-        ["GoodsReceipt"]         = ("Goods Receipt", null),    // stock only: no journal entry, but its stock must not be orphaned
-        ["GoodsIssue"]           = ("Goods Issue", null),
+        ["GoodsReceipt"]         = ("Goods Receipt", "KGRC"),
+        ["GoodsIssue"]           = ("Goods Issue", "KGIE"),
+        ["StockTransfer"]        = ("Stock Transfer", null),    // stock only: no journal entry, but its stock must not be orphaned
         ["IncomingPayment"]      = ("Incoming Payment", null),
         ["OutgoingPayment"]      = ("Outgoing Payment", null),
     };
