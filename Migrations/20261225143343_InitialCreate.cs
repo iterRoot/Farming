@@ -1,4 +1,6 @@
-﻿using Microsoft.EntityFrameworkCore.Migrations;
+﻿using System;
+using System.Collections.Generic;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 
 #nullable disable
@@ -1486,6 +1488,36 @@ namespace Kamnttra.Migrations
                 });
 
             migrationBuilder.CreateTable(
+                name: "KDPJ",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    DocumentType = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: false),
+                    DocumentId = table.Column<int>(type: "integer", nullable: false),
+                    DocNumber = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: true),
+                    Copies = table.Column<int>(type: "integer", nullable: false),
+                    PrinterName = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: true),
+                    LayoutName = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: true),
+                    Status = table.Column<string>(type: "character varying(10)", maxLength: 10, nullable: false),
+                    RequestedBy = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: true),
+                    PrintedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    Remarks = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
+                    GuidId = table.Column<Guid>(type: "uuid", nullable: false),
+                    CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    UpdatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    UpdatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    DeletedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    DeletedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    InActive = table.Column<bool>(type: "boolean", nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_KDPJ", x => x.Id);
+                });
+
+            migrationBuilder.CreateTable(
                 name: "KDPR",
                 columns: table => new
                 {
@@ -2252,6 +2284,42 @@ namespace Kamnttra.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_KIGN", x => x.Id);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "KIGS",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    Code = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: false),
+                    Name = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: false),
+                    Provider = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: true),
+                    ServiceType = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false),
+                    Direction = table.Column<string>(type: "character varying(10)", maxLength: 10, nullable: false),
+                    EndpointUrl = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
+                    AuthType = table.Column<string>(type: "character varying(10)", maxLength: 10, nullable: false),
+                    CredentialSetting = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: true),
+                    SyncMode = table.Column<string>(type: "character varying(10)", maxLength: 10, nullable: false),
+                    SyncIntervalMinutes = table.Column<int>(type: "integer", nullable: true),
+                    LastSyncAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    LastSyncStatus = table.Column<string>(type: "character varying(10)", maxLength: 10, nullable: true),
+                    LastSyncMessage = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
+                    IsActive = table.Column<bool>(type: "boolean", nullable: false),
+                    Description = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
+                    Remarks = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
+                    GuidId = table.Column<Guid>(type: "uuid", nullable: false),
+                    CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    UpdatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    UpdatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    DeletedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    DeletedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    InActive = table.Column<bool>(type: "boolean", nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_KIGS", x => x.Id);
                 });
 
             migrationBuilder.CreateTable(
@@ -10084,6 +10152,11 @@ namespace Kamnttra.Migrations
                 unique: true);
 
             migrationBuilder.CreateIndex(
+                name: "IX_KDPJ_DocumentType_DocumentId",
+                table: "KDPJ",
+                columns: new[] { "DocumentType", "DocumentId" });
+
+            migrationBuilder.CreateIndex(
                 name: "IX_KDPR_PeriodYear_PeriodMonth",
                 table: "KDPR",
                 columns: new[] { "PeriodYear", "PeriodMonth" });
@@ -10221,6 +10294,12 @@ namespace Kamnttra.Migrations
                 name: "IX_KIGN_DocNum",
                 table: "KIGN",
                 column: "DocNum",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_KIGS_Code",
+                table: "KIGS",
+                column: "Code",
                 unique: true);
 
             migrationBuilder.CreateIndex(
@@ -11499,6 +11578,9 @@ namespace Kamnttra.Migrations
                 name: "KDNR");
 
             migrationBuilder.DropTable(
+                name: "KDPJ");
+
+            migrationBuilder.DropTable(
                 name: "KDS1");
 
             migrationBuilder.DropTable(
@@ -11533,6 +11615,9 @@ namespace Kamnttra.Migrations
 
             migrationBuilder.DropTable(
                 name: "KGST");
+
+            migrationBuilder.DropTable(
+                name: "KIGS");
 
             migrationBuilder.DropTable(
                 name: "KIMP");
