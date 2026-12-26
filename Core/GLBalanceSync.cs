@@ -104,6 +104,14 @@ public static class GLBalanceSync
                         AddCostCenter(l.CostCenter, l.Debit, l.Credit, -1);
                     }
 
+                // V -> O (reopened, e.g. APCreditNote ReverseVoidedJournal): the posting counts again.
+                if (oldStatus == "V" && newStatus == "O")
+                    foreach (var l in LoadLines(db, jeEntry.Entity.Id))
+                    {
+                        Add(l.AccountCode, l.Debit, l.Credit, +1);
+                        AddCostCenter(l.CostCenter, l.Debit, l.Credit, +1);
+                    }
+
                 // O -> C (Post/Close) is a locking step only — the GL
                 // impact already happened when the entry became "O".
             }

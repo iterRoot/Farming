@@ -256,7 +256,7 @@ public class BPReconciliationController : ControllerBase
             lines.Add(new BPReconciliationLineResponse { LineNum = lineNum++, TransDate = d.PostingDate ?? request.FromDate, RefNo = d.DocNum, Description = $"AP Invoice {d.DocNum}", DocType = "KAPI", DocEntry = d.Id, DocNo = d.DocNum, Debit = 0, Credit = d.Total, IsReconciled = false });
 
         var apCredits = await _db.Set<APCreditNoteEntity>()
-            .Where(x => x.VendorId == request.PartnerId && x.PostingDate >= request.FromDate && x.PostingDate <= request.ToDate && x.Status != "D")
+            .Where(x => x.VendorId == request.PartnerId && x.PostingDate >= request.FromDate && x.PostingDate <= request.ToDate && x.Status != "D" && x.Status != "X")
             .ToListAsync();
         foreach (var d in apCredits)
             lines.Add(new BPReconciliationLineResponse { LineNum = lineNum++, TransDate = d.PostingDate ?? request.FromDate, RefNo = d.DocNum, Description = $"AP Credit Note {d.DocNum}", DocType = "KAPC", DocEntry = d.Id, DocNo = d.DocNum, Debit = d.Total, Credit = 0, IsReconciled = false });
