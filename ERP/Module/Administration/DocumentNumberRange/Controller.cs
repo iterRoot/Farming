@@ -111,7 +111,7 @@ public class DocumentNumberRangeController : MyController
             IsDefault        = req.IsDefault,
             IsLocked         = false,
             Prefix           = req.Prefix.ToUpper().Trim(),
-            IncludeYear      = req.IncludeYear,
+            IncludeYear      = req.IncludeYear && !info.Plain,   // a partner code never carries a year
             PadLength        = Math.Max(1, Math.Min(10, req.PadLength)),
             FirstNum         = req.FirstNum > 0 ? req.FirstNum : 1,
             NextNum          = req.FirstNum > 0 ? req.FirstNum : 1,
@@ -146,7 +146,7 @@ public class DocumentNumberRangeController : MyController
         entity.IsDefault     = req.IsDefault;
         entity.IsLocked      = req.IsLocked;
         entity.Prefix        = req.Prefix.ToUpper().Trim();
-        entity.IncludeYear   = req.IncludeYear;
+        entity.IncludeYear   = req.IncludeYear && DocTypes.Find(entity.DocumentType)?.Plain != true;
         entity.PadLength     = Math.Max(1, Math.Min(10, req.PadLength));
         entity.FirstNum      = req.FirstNum;
         entity.NextNum       = req.NextNum;
@@ -224,8 +224,8 @@ public class DocumentNumberRangeController : MyController
                 IsDefault        = true,
                 IsLocked         = false,
                 Prefix           = docType.DefaultPrefix,
-                IncludeYear      = true,
-                PadLength        = 8,
+                IncludeYear      = !docType.Plain,
+                PadLength        = docType.Plain ? DocTypeInfo.PlainPadLength : 8,
                 FirstNum         = 1,
                 NextNum          = 1,
                 LastNum          = null,

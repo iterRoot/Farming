@@ -67,8 +67,8 @@ public static class TransferCatalog
             CanExport = true,
             Columns   = new List<TransferColumn>
             {
-                new("Code",        "Code",         "text",    required: true, isKey: true, maxLength: 50,
-                    hint: "Unique BP code, e.g. C0001"),
+                new("Code",        "Code",         "text",    isKey: true, maxLength: 50,
+                    hint: "Unique BP code. Leave blank to generate the next one for the type (C00001 / V00001)"),
                 new("CardName",    "Name",         "text",    required: true, maxLength: 200),
                 new("FrgnName",    "Foreign Name", "text",    maxLength: 200),
                 new("TypeStatus",  "Type",         "enum",    required: true,

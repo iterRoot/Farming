@@ -238,6 +238,10 @@ if (builder.Configuration.GetValue<bool>("RunMigrationsOnStartup"))
 // on every startup (fresh database, restore, or accidental deletion).
 KamnttraApi.Core.DefaultUserSeeder.Seed(app.Services);
 
+// Give an existing database its customer / vendor / lead code series (C00001, V00001, ...).
+// Idempotent; an existing series, and every existing partner code, is left alone.
+KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster.BusinessPartnerCodeService.Seed(app.Services);
+
 if (app.Environment.IsDevelopment())
 {
     // 1. Generate the OpenAPI JSON document

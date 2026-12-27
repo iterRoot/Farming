@@ -14,13 +14,16 @@ public class BusinessPartnersMasterController : MyController
     private readonly IBusinessPartnersMasterRepository _repository;
     private readonly MyDbContext _db;
     private readonly KamnttraApi.Modules.Administration.Attachment.AttachmentStorage _attachments;
+    private readonly IBusinessPartnerCodeService _codes;
 
     public BusinessPartnersMasterController(IBusinessPartnersMasterRepository repository, MyDbContext db,
-        KamnttraApi.Modules.Administration.Attachment.AttachmentStorage attachments)
+        KamnttraApi.Modules.Administration.Attachment.AttachmentStorage attachments,
+        IBusinessPartnerCodeService codes)
     {
         _repository  = repository;
         _db          = db;
         _attachments = attachments;
+        _codes       = codes;
     }
 
     // Outstanding AR: sum of this customer's open (unpaid) AR Invoice totals.
@@ -150,15 +153,29 @@ public class BusinessPartnersMasterController : MyController
     {
         if (!ModelState.IsValid) return BadRequest(ModelState);
 
-        if (string.IsNullOrWhiteSpace(request.Code))     return BadRequest("Code is required");
         if (string.IsNullOrWhiteSpace(request.CardName)) return BadRequest("Card Name is required");
+
+        var generate = string.IsNullOrWhiteSpace(request.Code);
+        if (generate && !_codes.HasSeries(request.TypeStatus))
+            return BadRequest("Code is required");
 
         var err = Validate(request) ?? CheckSalesEmployee(request) ?? CheckTaxCodes(request);
         if (err != null) return BadRequest(err);
 
-        var code = request.Code.Trim().ToUpper();
-        if (_repository.GetAll().Any(b => b.Code == code))
-            return BadRequest($"Business partner code '{code}' already exists");
+        // A code typed in is kept (and must be unique); left blank, it comes from the
+        // partner type's numbering series — C00001 for customers, V00001 for vendors.
+        string code;
+        if (generate)
+        {
+            try { code = _codes.Next(request.TypeStatus); }
+            catch (InvalidOperationException ex) { return BadRequest(ex.Message); }
+        }
+        else
+        {
+            code = request.Code.Trim().ToUpper();
+            if (_repository.GetAll().Any(b => b.Code == code))
+                return BadRequest($"Business partner code '{code}' already exists");
+        }
 
         var entity = new BusinessPartnersMaster
         {

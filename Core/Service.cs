@@ -29,18 +29,9 @@ public class DocumentNumberService : IDocumentNumberService
                 $"No number range configured for '{documentType}'. " +
                 "Go to Administration → Document Numbering to create one.");
 
-        if (range.IsLocked)
-            throw new InvalidOperationException(
-                $"Series '{range.SeriesName}' for '{documentType}' is locked.");
-
-        if (range.LastNum.HasValue && range.NextNum > range.LastNum.Value)
-            throw new InvalidOperationException(
-                $"Number range for '{documentType}' is exhausted (max: {range.LastNum}).");
-
-        int num = range.NextNum;
-        range.NextNum++;
-        range.UpdatedAt = DateTime.UtcNow;
-        _db.SaveChanges();
+        // Atomic reserve: two concurrent callers can never be handed the same number.
+        // It also enforces the locked / exhausted checks (see DocumentNumberRangeRepository.Reserve).
+        int num = DocumentNumberRangeRepository.Reserve(_db, range);
         return Format(range, num);
     }
 
@@ -63,6 +54,9 @@ public class DocumentNumberService : IDocumentNumberService
 
     public static string Format(DocumentNumberRange range, int num)
     {
+        if (DocTypes.Find(range.DocumentType)?.Plain == true)
+            return range.Prefix + num.ToString().PadLeft(range.PadLength, '0');
+
         var parts = new List<string> { range.Prefix };
         if (range.IncludeYear) parts.Add(DateTime.Now.Year.ToString());
         parts.Add(num.ToString().PadLeft(range.PadLength, '0'));

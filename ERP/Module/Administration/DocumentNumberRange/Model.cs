@@ -48,13 +48,25 @@ public static class DocTypes
         new("OutgoingPayment",       "OP",  "Outgoing Payment",        "Financials"),
         new("BankReconciliation",    "BR",  "Bank Reconciliation",     "Financials"),
         new("Budget",                "BGT", "Budget",                  "Financials"),
+
+        // ── Business Partners ─────────────────────────────────────
+        // Plain codes (C00001), not document numbers: no year, no dash. These feed
+        // BusinessPartnerCodeService; a partner created without a code takes the next one.
+        new("BusinessPartnerCustomer", "C", "Business Partner - Customer", "Business Partners", Plain: true),
+        new("BusinessPartnerVendor",   "V", "Business Partner - Vendor",   "Business Partners", Plain: true),
+        new("BusinessPartnerLead",     "L", "Business Partner - Lead",     "Business Partners", Plain: true),
     };
 
     public static DocTypeInfo? Find(string docType) =>
         All.FirstOrDefault(d => d.Key == docType);
 }
 
-public record DocTypeInfo(string Key, string DefaultPrefix, string Label, string Module);
+// Plain: the number is written as PREFIX + zero-padded counter (C00001) — never with a year
+// or dashes. Used by the Business Partner series, whose output is a master-data code.
+public record DocTypeInfo(string Key, string DefaultPrefix, string Label, string Module, bool Plain = false)
+{
+    public const int PlainPadLength = 5;
+}
 
 // ═══════════════════════════════════════════════════════════════════
 // RESPONSE

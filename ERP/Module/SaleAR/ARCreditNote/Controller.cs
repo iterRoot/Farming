@@ -330,7 +330,28 @@ public class ARCreditNoteController : ControllerBase  // ✅ renamed
     {
         var cn = await _db.Set<ARCreditNote>().FindAsync(id);
         if (cn == null) return NotFound();
+
+        // Invoices this credit note was copied from; copying closed them, so reopen them once no other credit note
+        // is left against them — that is what lets the invoice be cancelled next.
+        var invoiceIds = await _db.Set<ARCreditNoteLine>().AsNoTracking()
+            .Where(l => l.ARCreditNoteId == id && l.BaseEntry != null && l.BaseType != null && l.BaseType.ToLower() == "arinvoice")
+            .Select(l => l.BaseEntry!.Value).Distinct().ToListAsync();
+
         _db.Set<ARCreditNote>().Remove(cn);
+        await _db.SaveChangesAsync();
+
+        foreach (var invoiceId in invoiceIds)
+        {
+            var stillCredited = await _db.Set<ARCreditNoteLine>().AnyAsync(l =>
+                l.BaseEntry == invoiceId && l.BaseType != null && l.BaseType.ToLower() == "arinvoice");
+            if (stillCredited) continue;
+            var invoice = await _db.Set<KamnttraApi.Modules.SaleAR.ARInvoice.ARInvoice>().FindAsync(invoiceId);
+            if (invoice is { Status: "C" })
+            {
+                invoice.Status = "O";
+                invoice.UpdatedAt = DateTime.UtcNow;
+            }
+        }
         await _db.SaveChangesAsync();
         return NoContent();
     }

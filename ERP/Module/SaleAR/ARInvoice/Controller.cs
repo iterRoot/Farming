@@ -531,6 +531,15 @@ public class ARInvoiceController : ControllerBase
     {
         var invoice = await _db.Set<ARInvoice>().FindAsync(id);
         if (invoice == null) return NotFound();
+        // A credit note raised against this invoice has to be cancelled (deleted) first, otherwise the invoice's
+        // journal entry would be voided while the credit note's stays posted and the credit is counted twice.
+        var creditNote = await _db.Set<KamnttraApi.Modules.SaleAR.ARCreditNote.ARCreditNoteLine>().AsNoTracking()
+            .Where(l => l.BaseEntry == id && l.BaseType != null && l.BaseType.ToLower() == "arinvoice")
+            .Join(_db.Set<KamnttraApi.Modules.SaleAR.ARCreditNote.ARCreditNote>(), l => l.ARCreditNoteId, c => c.Id, (l, c) => c.DocNum)
+            .FirstOrDefaultAsync();
+        if (creditNote != null)
+            return BadRequest($"Cannot cancel AR Invoice {invoice.DocNum}: credit note {creditNote} was raised against it. Cancel the credit note first.");
+
         if (invoice.Status == "C")
             return BadRequest("Cannot delete a Closed AR Invoice");
 

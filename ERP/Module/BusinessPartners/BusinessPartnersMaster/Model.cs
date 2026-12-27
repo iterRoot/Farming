@@ -210,7 +210,8 @@ public abstract class BPEditableFields
 // ══════════════════════════════════════════════════════════════════
 public class BPCreateRequest : BPEditableFields
 {
-    public string  Code       { get; set; } = null!;
+    // Optional: leave blank (or omit) and the next code of the partner type's series is used.
+    public string? Code       { get; set; }
     public string? CodeSeries { get; set; }
 }
 

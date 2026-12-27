@@ -1,4 +1,5 @@
 using KamnttraApi.Core;
+using Microsoft.EntityFrameworkCore;
 
 namespace KamnttraApi.Modules.Administration.DocumentNumberRange;
 
@@ -50,8 +51,8 @@ public class DocumentNumberRangeRepository
             IsDefault        = true,
             IsLocked         = false,
             Prefix           = info.DefaultPrefix,
-            IncludeYear      = true,
-            PadLength        = 8,
+            IncludeYear      = !info.Plain,
+            PadLength        = info.Plain ? DocTypeInfo.PlainPadLength : 8,
             FirstNum         = 1,
             NextNum          = 1,
             CreatedAt        = DateTime.UtcNow,
@@ -80,17 +81,8 @@ public class DocumentNumberRangeRepository
                 $"No active number range found for '{documentType}'. " +
                 "Please configure one in Administration → Document Numbering.");
 
-        // Check upper limit
-        if (range.LastNum.HasValue && range.NextNum > range.LastNum.Value)
-            throw new InvalidOperationException(
-                $"Number range for '{documentType}' has been exhausted (max: {range.LastNum}). " +
-                "Please extend the range or create a new series.");
-
-        // Reserve the number
-        int num    = range.NextNum;
-        range.NextNum++;
-        range.UpdatedAt = DateTime.UtcNow;
-        _db.SaveChanges();
+        // Reserve the number (single atomic UPDATE — see Reserve)
+        int num = Reserve(_db, range);
 
         return new NextDocNumberResponse
         {
@@ -100,9 +92,52 @@ public class DocumentNumberRangeRepository
         };
     }
 
-    // ── Format: PREFIX-YEAR-NNNNN ─────────────────────────────────
+    // ── Reserve one number from a series, safe under concurrency ───
+    // The read-increment-save this replaced let two requests read the same NextNum and
+    // hand out the same number. A single UPDATE ... RETURNING takes the row lock, so a
+    // second caller waits for the first and then sees the incremented value; the limit
+    // and lock checks are part of the same statement. Inside a transaction the lock is
+    // held until it ends, so a rolled-back caller gives its number back.
+    // Returns the number reserved; throws InvalidOperationException when the series is
+    // locked or used up.
+    public static int Reserve(MyDbContext db, DocumentNumberRange range)
+    {
+        var now = DateTime.UtcNow;
+        var reserved = db.Database
+            .SqlQuery<int>($"""
+                UPDATE "KDNR"
+                   SET "NextNum" = "NextNum" + 1, "UpdatedAt" = {now}
+                 WHERE "Id" = {range.Id}
+                   AND NOT "IsLocked"
+                   AND ("LastNum" IS NULL OR "NextNum" <= "LastNum")
+                RETURNING "NextNum" - 1 AS "Value"
+                """)
+            .ToList();
+
+        // The row changed behind EF's back; drop the stale copy so the next read is fresh.
+        var entry = db.Entry(range);
+        if (entry.State != EntityState.Detached)
+            entry.State = EntityState.Detached;
+
+        if (reserved.Count == 0)
+        {
+            var current = db.Set<DocumentNumberRange>().AsNoTracking().FirstOrDefault(d => d.Id == range.Id);
+            if (current is { IsLocked: true })
+                throw new InvalidOperationException(
+                    $"Series '{current.SeriesName}' for '{current.DocumentType}' is locked.");
+            throw new InvalidOperationException(
+                $"Number range for '{range.DocumentType}' has been exhausted (max: {current?.LastNum ?? range.LastNum}). " +
+                "Please extend the range or create a new series.");
+        }
+        return reserved[0];
+    }
+
+    // ── Format: PREFIX-YEAR-NNNNN (plain series: PREFIXNNNNN) ─────
     public static string FormatDocNo(DocumentNumberRange range, int num)
     {
+        if (DocTypes.Find(range.DocumentType)?.Plain == true)
+            return range.Prefix + num.ToString().PadLeft(range.PadLength, '0');
+
         var parts = new List<string> { range.Prefix };
         if (range.IncludeYear) parts.Add(DateTime.Now.Year.ToString());
         parts.Add(num.ToString().PadLeft(range.PadLength, '0'));

@@ -138,11 +138,14 @@ public class DataTransferService : IDataTransferService
 {
     private readonly MyDbContext _db;
     private readonly IDataTransferJobRepository _jobs;
+    private readonly KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster.IBusinessPartnerCodeService _bpCodes;
 
-    public DataTransferService(MyDbContext db, IDataTransferJobRepository jobs)
+    public DataTransferService(MyDbContext db, IDataTransferJobRepository jobs,
+        KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster.IBusinessPartnerCodeService bpCodes)
     {
         _db = db;
         _jobs = jobs;
+        _bpCodes = bpCodes;
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -254,7 +257,18 @@ public class DataTransferService : IDataTransferService
 
                 if (string.IsNullOrWhiteSpace(key))
                 {
-                    row.Action = "error";
+                    if (info.Key == "BusinessPartner" && mode != "U")
+                    {
+                        // No code given: one is generated from the partner type's series at commit.
+                        // (Type is a required column, so a blank one is already reported.)
+                        row.Action = "add";
+                    }
+                    else
+                    {
+                        if (info.Key == "BusinessPartner")
+                            row.Errors.Add($"{keyColumn.Label} is required to update an existing partner.");
+                        row.Action = "error";
+                    }
                 }
                 else if (!seen.Add(key))
                 {
@@ -1805,12 +1819,23 @@ public class DataTransferService : IDataTransferService
             .Where(b => codes.Contains(b.Code))
             .ToDictionary(b => b.Code, StringComparer.OrdinalIgnoreCase);
 
+        // Codes this file supplies itself: a generated code must not land on one of them
+        // (the row may come later in the file), nor on one generated earlier in the run.
+        var claimed = new HashSet<string>(codes, StringComparer.OrdinalIgnoreCase);
+
         foreach (var row in rows)
         {
-            var code = Get(row, "Code")!;
+            var code = Get(row, "Code");
 
             try
             {
+                // Blank code on a new partner: take the next one from its type's series.
+                if (string.IsNullOrEmpty(code))
+                {
+                    code = _bpCodes.Next(ParseType(Get(row, "TypeStatus")) ?? 0, claimed.Contains);
+                    claimed.Add(code);
+                }
+
                 var isNew = !existing.TryGetValue(code, out var bp);
                 if (isNew)
                 {
@@ -1859,7 +1884,7 @@ public class DataTransferService : IDataTransferService
             catch (Exception ex)
             {
                 failed++;
-                errors.Add($"Row {row.RowNumber} ({code}): {Root(ex).Message}");
+                errors.Add($"Row {row.RowNumber} ({code ?? "no code"}): {Root(ex).Message}");
             }
         }
     }
