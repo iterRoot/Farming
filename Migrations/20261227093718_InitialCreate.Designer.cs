@@ -13,7 +13,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Kamnttra.Migrations
 {
     [DbContext(typeof(MyDbContext))]
-    [Migration("20261225143343_InitialCreate")]
+    [Migration("20261227093718_InitialCreate")]
     partial class InitialCreate
     {
         /// <inheritdoc />
