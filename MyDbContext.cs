@@ -143,7 +143,16 @@ namespace KamnttraApi
         public static void AddDatabase(this IServiceCollection service, IConfiguration configuration)
         {
             var dbConnection = Environment.GetEnvironmentVariable("DB_CONNECTION");
-            if (string.IsNullOrWhiteSpace(dbConnection)) dbConnection = configuration.GetConnectionString("DefaultConnection");
+            if (string.IsNullOrWhiteSpace(dbConnection))
+            {
+                dbConnection = configuration.GetConnectionString("DefaultConnection");
+
+                // Database:Name swaps only the database in the development connection string, so a branch can
+                // use its own database without a password in the repository. DB_CONNECTION is never changed.
+                var database = configuration["Database:Name"];
+                if (!string.IsNullOrWhiteSpace(database) && !string.IsNullOrWhiteSpace(dbConnection))
+                    dbConnection = new Npgsql.NpgsqlConnectionStringBuilder(dbConnection) { Database = database }.ConnectionString;
+            }
             if (string.IsNullOrWhiteSpace(dbConnection))
                 throw new InvalidOperationException(
                     "No database connection configured. Set the DB_CONNECTION environment variable, or for development run: " +
