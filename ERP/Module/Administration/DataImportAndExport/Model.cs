@@ -380,6 +380,34 @@ public static class TransferCatalog
         },
 
         // ───────────────────────────────────────────────────────────
+        // UNITS OF MEASURE (OUOM) — the base units items are counted in.
+        // Matched on Code (stored upper-case, as the UoM setup screen).
+        // ───────────────────────────────────────────────────────────
+        new TransferEntityInfo
+        {
+            Key       = "UnitOfMeasure",
+            Label     = "Units of Measure",
+            Module    = "Inventory",
+            Table     = "KUOM",
+            CanImport = true,
+            CanExport = true,
+            Columns   = new List<TransferColumn>
+            {
+                new("Code",          "Code",           "text", required: true, isKey: true, maxLength: 20,
+                    hint: "Unique unit code, e.g. PCS or KG — stored upper-case"),
+                new("Name",          "Name",           "text", required: true, maxLength: 100),
+                new("Description",   "Description",    "text", maxLength: 500),
+                new("Category",      "Category",       "enum",
+                    hint: "defaults to Count",
+                    options: new List<string> { "Weight", "Volume", "Length", "Count", "Area", "Time", "Other" }),
+                new("DecimalPlaces", "Decimal Places", "decimal", min: 0, max: 6,
+                    hint: "digits allowed after the point, e.g. 0 for PCS, 3 for KG"),
+                new("IsActive",      "Active",         "bool", hint: "defaults to Yes"),
+                new("Remarks",       "Remarks",        "text", maxLength: 500),
+            }
+        },
+
+        // ───────────────────────────────────────────────────────────
         // EMPLOYEE MASTER — the HR register of people (OHEM).
         // Matched on Code (stored upper-case). Distinct from Sales
         // Employees / Buyers.

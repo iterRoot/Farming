@@ -12,6 +12,7 @@ using CompanyEntity = KamnttraApi.Modules.Company.Company;
 using UserEntity = KamnttraApi.Modules.Administration.SetUp.User.User;
 using UserGroupEntity = KamnttraApi.Modules.Administration.SetUp.UserGroup.UserGroup;
 using ItemGroupEntity = KamnttraApi.Modules.Inventory.ItemGroup.ItemGroup;
+using UomEntity = KamnttraApi.Modules.Inventory.UnitOfMeasure.UnitOfMeasure;
 using EmployeeEntity = KamnttraApi.Modules.HumanResources.EmployeeMaster.EmployeeMaster;
 using AttendanceEntity = KamnttraApi.Modules.HumanResources.Attendance.Attendance;
 using PayrollEntity = KamnttraApi.Modules.HumanResources.Payroll.Payroll;
@@ -398,6 +399,10 @@ public class DataTransferService : IDataTransferService
                     ImportItemGroups(preview.Rows, ref success, ref failed, errors);
                     break;
 
+                case "UnitOfMeasure":
+                    ImportUnitsOfMeasure(preview.Rows, ref success, ref failed, errors);
+                    break;
+
                 case "EmployeeMaster":
                     ImportEmployees(preview.Rows, ref success, ref failed, errors);
                     break;
@@ -506,6 +511,14 @@ public class DataTransferService : IDataTransferService
                 foreach (var g in _db.Set<ItemGroupEntity>().OrderBy(x => x.Code).AsNoTracking())
                 {
                     sb.AppendLine(Csv.Line(info.Columns.Select(c => ItemGroupValue(g, c.Name))));
+                    count++;
+                }
+                break;
+
+            case "UnitOfMeasure":
+                foreach (var u in _db.Set<UomEntity>().OrderBy(x => x.Code).AsNoTracking())
+                {
+                    sb.AppendLine(Csv.Line(info.Columns.Select(c => UomValue(u, c.Name))));
                     count++;
                 }
                 break;
@@ -1096,6 +1109,80 @@ public class DataTransferService : IDataTransferService
         "IsActive"    => g.IsActive ? "Yes" : "No",
         "Remarks"     => g.Remarks ?? "",
         _             => "",
+    };
+
+    // ═══════════════════════════════════════════════════════════════
+    // UNITS OF MEASURE IMPORTER
+    // Matched on Code (stored upper-case, as the UoM setup screen).
+    // ═══════════════════════════════════════════════════════════════
+    private void ImportUnitsOfMeasure(List<TransferRowResult> rows,
+                                      ref int success, ref int failed,
+                                      List<string> errors)
+    {
+        var codes = rows.Select(r => Get(r, "Code")?.ToUpperInvariant()!)
+                        .Where(c => c != null).ToList();
+
+        var existing = _db.Set<UomEntity>()
+            .Where(u => codes.Contains(u.Code))
+            .ToDictionary(u => u.Code, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var row in rows)
+        {
+            var code = Get(row, "Code")!.ToUpperInvariant();
+
+            try
+            {
+                var isNew = !existing.TryGetValue(code, out var u);
+                if (isNew)
+                {
+                    u = new UomEntity
+                    {
+                        Code      = code,
+                        Name      = "",
+                        Category  = "Count",
+                        CreatedAt = DateTime.UtcNow,
+                        InActive  = false,
+                    };
+                }
+
+                u!.Name         = Get(row, "Name")        ?? u.Name;
+                u.Description   = Get(row, "Description") ?? u.Description;
+                u.Category      = Get(row, "Category")    ?? u.Category;
+                u.DecimalPlaces = Dec(row, "DecimalPlaces") ?? u.DecimalPlaces;
+                u.Remarks       = Get(row, "Remarks")     ?? u.Remarks;
+
+                if (Bool(row, "IsActive") is { } active) u.IsActive = active;
+
+                if (isNew)
+                {
+                    _db.Set<UomEntity>().Add(u);
+                    existing[code] = u;
+                }
+                else
+                {
+                    u.UpdatedAt = DateTime.UtcNow;
+                }
+
+                success++;
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                errors.Add($"Row {row.RowNumber} ({code}): {Root(ex).Message}");
+            }
+        }
+    }
+
+    private static string UomValue(UomEntity u, string column) => column switch
+    {
+        "Code"          => u.Code,
+        "Name"          => u.Name,
+        "Description"   => u.Description ?? "",
+        "Category"      => u.Category ?? "",
+        "DecimalPlaces" => u.DecimalPlaces?.ToString(CultureInfo.InvariantCulture) ?? "",
+        "IsActive"      => u.IsActive ? "Yes" : "No",
+        "Remarks"       => u.Remarks ?? "",
+        _               => "",
     };
 
     // ═══════════════════════════════════════════════════════════════
