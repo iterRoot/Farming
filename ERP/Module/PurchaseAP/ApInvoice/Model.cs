@@ -34,6 +34,25 @@ public class APInvoiceLineRequest
     public decimal Total     { get; set; }
     public int?    BaseEntry { get; set; }   // ✅ FK to GoodsReceiptPO
     public string? BaseType  { get; set; }   // ✅ "GoodsReceiptPO"
+
+    // Line details from the document screen (kept so a reopened document shows what was entered)
+    public string?  Branch      { get; set; }
+    public decimal  Discount    { get; set; }   // %
+    public decimal  DiscountSum { get; set; }
+    public decimal  Vat         { get; set; }   // %
+    public decimal  VatSum      { get; set; }
+    public decimal  ItemCost    { get; set; }
+    public decimal  GrossProfit { get; set; }
+    public string?  UomName     { get; set; }
+    public string?  UomCode     { get; set; }
+    public string?  DocCurrency { get; set; }
+    public string?  Dimension1  { get; set; }
+    public string?  Dimension2  { get; set; }
+    public string?  Dimension3  { get; set; }
+    public string?  Dimension4  { get; set; }
+    public string?  Dimension5  { get; set; }
+    public string?  FreeText    { get; set; }
+    public string?  Remark      { get; set; }
 }
 
 public class APInvoiceUpdateRequest : APInvoiceRequest { }
@@ -76,4 +95,23 @@ public class APInvoiceLineResponse
     public decimal Total     { get; set; }
     public int?    BaseEntry { get; set; }
     public string? BaseType  { get; set; }
+
+    // Line details from the document screen (kept so a reopened document shows what was entered)
+    public string?  Branch      { get; set; }
+    public decimal  Discount    { get; set; }   // %
+    public decimal  DiscountSum { get; set; }
+    public decimal  Vat         { get; set; }   // %
+    public decimal  VatSum      { get; set; }
+    public decimal  ItemCost    { get; set; }
+    public decimal  GrossProfit { get; set; }
+    public string?  UomName     { get; set; }
+    public string?  UomCode     { get; set; }
+    public string?  DocCurrency { get; set; }
+    public string?  Dimension1  { get; set; }
+    public string?  Dimension2  { get; set; }
+    public string?  Dimension3  { get; set; }
+    public string?  Dimension4  { get; set; }
+    public string?  Dimension5  { get; set; }
+    public string?  FreeText    { get; set; }
+    public string?  Remark      { get; set; }
 }

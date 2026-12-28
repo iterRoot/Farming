@@ -13,7 +13,7 @@ namespace KamnttraApi.Core;
 // save of an A/R or A/P invoice or credit memo, with the same arithmetic the
 // screens use:
 //
-//     subtotal  = Σ quantity × price
+//     subtotal  = Σ quantity × price      (A/P: Σ line totals after line discount and VAT)
 //     tax       = (subtotal − discount) × tax% / 100
 //     total     = subtotal − discount + tax
 //
@@ -33,6 +33,11 @@ public static class DocumentTotalsGuard
         ["APInvoice"]    = "A/P Invoice",
         ["APCreditNote"] = "A/P Credit Memo",
     };
+
+    // Documents whose screens total each line after its own discount % and VAT %
+    // (qty × price × (1 − disc%) × (1 + VAT%)), so the subtotal is the sum of those
+    // line totals. The A/R screens still add up quantity × price.
+    private static readonly HashSet<string> NetOfLineDocuments = new() { "APInvoice", "APCreditNote" };
 
     private const decimal Tolerance = 0.02m;
 
@@ -57,6 +62,7 @@ public static class DocumentTotalsGuard
             var taxRate  = Dec(e.Entity, "Tax");
             var total    = Dec(e.Entity, "Total");
 
+            var netOfLine = NetOfLineDocuments.Contains(e.Metadata.ClrType.Name);
             decimal subtotal = 0;
             foreach (var line in items)
             {
@@ -68,7 +74,9 @@ public static class DocumentTotalsGuard
                     var v = Dec(line, pct);
                     if (v < 0 || v > 100) throw new DocumentRuleException($"{name}: a line's {(pct == "Vat" ? "VAT" : "discount")} must be between 0% and 100%.");
                 }
-                subtotal += qty * price;
+                subtotal += netOfLine
+                    ? qty * price * (1 - Dec(line, "Discount") / 100m) * (1 + Dec(line, "Vat") / 100m)
+                    : qty * price;
             }
 
             if (taxRate < 0 || taxRate > 100)
@@ -81,7 +89,9 @@ public static class DocumentTotalsGuard
             if (Math.Abs(total - expectedTotal) > Tolerance)
                 throw new DocumentRuleException(
                     $"{name}: the total ({total:0.00}) doesn't match its lines ({expectedTotal:0.00}). " +
-                    "Quantity × price for every line, less the discount, plus tax, must equal the total.");
+                    (netOfLine
+                        ? "The line totals (after each line's discount and VAT), less the discount, plus tax, must equal the total."
+                        : "Quantity × price for every line, less the discount, plus tax, must equal the total."));
             var taxAmount = Dec(e.Entity, "TaxAmount");
             if (Math.Abs(taxAmount - expectedTax) > Tolerance)
                 throw new DocumentRuleException($"{name}: the tax amount ({taxAmount:0.00}) doesn't match the tax rate ({expectedTax:0.00}).");
