@@ -124,11 +124,16 @@ public class GoodsReceiptController : MyController
             _repository.Add(entity);
             _repository.Commit();
 
-            // Track each received line in the Inventory Journal (default warehouse).
+            // Track each received line in the Inventory Journal (default warehouse), at the line's
+            // net unit cost: its Total ÷ Qty when it has a total, else its price. This document posts
+            // no journal entry and its header discount isn't reliably filled in, so only the line counts.
             foreach (var line in entity.Lines)
             {
+                var unitCost = line.Qty > 0
+                    ? KamnttraApi.Modules.PurchaseAP.PurchaseLineCost.LineValue(line.Qty, line.Price, line.Total) / line.Qty
+                    : line.Price;
                 await _inventoryPosting.PostInAsync(
-                    line.ItemCode, whs, line.Qty, line.Price,
+                    line.ItemCode, whs, line.Qty, unitCost,
                     "Goods Receipt", "GoodsReceipt", entity.Id, docNo, postDate,
                     entity.CustomerCode, entity.CustomerName, batches: line.Batches);
             }

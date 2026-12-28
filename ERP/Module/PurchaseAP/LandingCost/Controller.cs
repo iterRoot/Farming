@@ -134,7 +134,8 @@ public class LandingCostController : ControllerBase
 
     // ── POST /LandingCost/{id}/Post ──────────────────────────────
     // Allocates every cost line across all base receipts' lines by each
-    // line's own value share (Quantity * Price), adds the resulting per-unit
+    // line's own net value share (its Total after the line discount, or Quantity * Price
+    // when it has none — what the receipt really cost, not its list price), adds the resulting per-unit
     // amount onto ItemsMaster.ItemCost, and posts the Dr-Inventory/Cr-clearing
     // journal entry — same shape GoodsReceiptPO itself posts.
     [HttpPost("{id:int}/Post")]
@@ -152,7 +153,7 @@ public class LandingCostController : ControllerBase
         var allLines = lc.BaseDocs.SelectMany(b => b.GoodsReceiptPO.Lines).ToList();
         if (!allLines.Any()) return BadRequest("The selected Goods Receipt PO(s) have no lines to allocate against.");
 
-        var totalValue = allLines.Sum(l => l.Quantity * l.Price);
+        var totalValue = allLines.Sum(l => Math.Max(0m, PurchaseLineCost.LineValue(l.Quantity, l.Price, l.Total)));
         if (totalValue <= 0) return BadRequest("The selected receipts have no value to allocate against.");
 
         var notAverage = allLines.Where(l => KamnttraApi.Modules.InventoryManagement.InventoryJournal.Valuation.Of(l.Item.ValuationMethod)
@@ -168,7 +169,7 @@ public class LandingCostController : ControllerBase
         {
             foreach (var line in allLines)
             {
-                var lineValue  = line.Quantity * line.Price;
+                var lineValue  = Math.Max(0m, PurchaseLineCost.LineValue(line.Quantity, line.Price, line.Total));
                 var allocated  = Math.Round(totalCost * (lineValue / totalValue), 2);
                 var unitAdd    = line.Quantity > 0 ? allocated / line.Quantity : 0;
 
