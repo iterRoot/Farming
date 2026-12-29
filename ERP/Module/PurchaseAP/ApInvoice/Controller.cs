@@ -248,7 +248,7 @@ public class APInvoiceController : ControllerBase
         for (var i = 0; i < lines.Count; i++)
         {
             var line = lines[i];
-            if (IsBasedOnGoodsReceipt(line)
+            if (IsBasedOnGoodsReceipt(line) || APInvoiceJournalService.IsBilledLandedCost(line)
                 || !PurchaseLineAccounts.IsStocked(stocked.FirstOrDefault(it => it.ItemCode == line.ItemCode)))
                 continue;
             await _inventoryPosting.PostInAsync(

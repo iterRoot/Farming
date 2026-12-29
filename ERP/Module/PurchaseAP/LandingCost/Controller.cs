@@ -2,6 +2,8 @@ using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using KamnttraApi.Modules.Administration.DocumentNumberRange;
+using KamnttraApi.Modules.Inventory.ItemsMaster;
+using KamnttraApi.Modules.PurchaseAP.APInvoice;
 using BPEntity = KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster.BusinessPartnersMaster;
 using GoodsReceiptPOEntity = KamnttraApi.Modules.PurchaseAP.GoodsReceiptPO.GoodsReceiptPO;
 
@@ -15,13 +17,16 @@ public class LandingCostController : ControllerBase
     private readonly IMapper                _mapper;
     private readonly ILandedCostJournalService _journalService;
     private readonly IDocumentNumberRangeRepository _docNums;
+    private readonly IAPInvoiceJournalService _invoiceJournal;
 
-    public LandingCostController(MyDbContext db, IMapper mapper, ILandedCostJournalService journalService, IDocumentNumberRangeRepository docNums)
+    public LandingCostController(MyDbContext db, IMapper mapper, ILandedCostJournalService journalService,
+        IDocumentNumberRangeRepository docNums, IAPInvoiceJournalService invoiceJournal)
     {
         _db             = db;
         _mapper         = mapper;
         _journalService = journalService;
         _docNums        = docNums;
+        _invoiceJournal = invoiceJournal;
     }
 
     // ── GET /LandingCost ─────────────────────────────────────────
@@ -138,12 +143,22 @@ public class LandingCostController : ControllerBase
     // when it has none — what the receipt really cost, not its list price), adds the resulting per-unit
     // amount onto ItemsMaster.ItemCost, and posts the Dr-Inventory/Cr-clearing
     // journal entry — same shape GoodsReceiptPO itself posts.
+    // It also bills the landed cost's vendor: an Open A/P Invoice, one line per cost line written with
+    // the service item in the body's billItemId, whose journal entry clears GR/IR against Accounts
+    // Payable. Without it nothing would be owed to that vendor and it couldn't be paid.
     [HttpPost("{id:int}/Post")]
-    public async Task<IActionResult> Post(int id)
+    public async Task<IActionResult> Post(int id, [FromBody] LandedCostPostRequest? body = null)
     {
         var lc = await Load(id);
         if (lc == null) return NotFound();
         if (lc.Status != "D") return BadRequest("Only a Draft Landed Cost can be posted.");
+
+        if (body?.BillItemId is not int billItemId || billItemId <= 0)
+            return BadRequest("Choose the service item to bill the vendor with (for example \"Delivery service\").");
+        var billItem = await _db.Set<ItemsMaster>().FirstOrDefaultAsync(x => x.Id == billItemId);
+        if (billItem == null) return BadRequest($"Item {billItemId} not found.");
+        if (PurchaseLineAccounts.IsStocked(billItem))
+            return BadRequest($"{billItem.ItemCode} is a stock item. Bill landed costs with a service or non-stock item.");
         if (!lc.BaseDocs.Any()) return BadRequest("Add at least one Goods Receipt PO to allocate costs against.");
         if (!lc.CostLines.Any()) return BadRequest("Add at least one cost line.");
 
@@ -196,9 +211,24 @@ public class LandingCostController : ControllerBase
             lc.UpdatedAt  = DateTime.UtcNow;
 
             await _db.SaveChangesAsync();
+
+            var invoice = await BillVendorAsync(lc, vendor, billItem, totalCost);
+
             await tx.CommitAsync();
 
-            return Ok(new { message = "Landed cost posted.", journalEntryId = je.Id, allocations });
+            return Ok(new
+            {
+                message        = $"Landed cost posted and billed to {vendor.CardName} on {invoice.DocNum}.",
+                journalEntryId = je.Id,
+                apInvoiceId    = invoice.Id,
+                apInvoiceDocNum = invoice.DocNum,
+                allocations,
+            });
+        }
+        catch (InvalidOperationException ex)
+        {
+            await tx.RollbackAsync();
+            return BadRequest(ex.Message);
         }
         catch
         {
@@ -206,6 +236,54 @@ public class LandingCostController : ControllerBase
             throw;
         }
     }
+
+    // The vendor's bill for a landed cost: an Open A/P Invoice, one service line per cost line. Each line
+    // points back at the landed cost (BaseType "LandedCost"), so its journal entry debits GR/IR instead of
+    // Purchase Expense and it moves no stock: together with the landed cost's own entry
+    // (Dr Inventory / Cr GR/IR) that leaves Dr Inventory / Cr Accounts Payable for the vendor.
+    private async Task<APInvoice.APInvoice> BillVendorAsync(LandedCost lc, BPEntity vendor, ItemsMaster billItem, decimal totalCost)
+    {
+        var date = lc.PostingDate ?? lc.DocDate ?? DateTime.UtcNow;
+        var invoice = new APInvoice.APInvoice
+        {
+            DocNum      = _docNums.GenerateNextNumber("ApInvoice").DocNo,
+            VendorId    = vendor.Id,
+            PostingDate = date,
+            DueDate     = date,
+            Status      = "O",
+            Type        = "Service",
+            Total       = totalCost,
+            Remarks     = Clip($"Landed Cost {lc.DocNum}" + (string.IsNullOrWhiteSpace(lc.Remarks) ? "" : $": {lc.Remarks}"), 500),
+            CreatedAt   = DateTime.UtcNow,
+        };
+        foreach (var cost in lc.CostLines)
+        {
+            invoice.Items.Add(new APInvoiceLine
+            {
+                ItemId      = billItem.Id,
+                ItemCode    = billItem.ItemCode,
+                ItemName    = billItem.ItemName,
+                Quantity    = 1,
+                Price       = cost.Amount,
+                Total       = cost.Amount,
+                BaseEntry   = lc.Id,
+                BaseType    = APInvoiceJournalService.LandedCostBaseType,
+                DocCurrency = "USD",
+                FreeText    = Clip($"{cost.CostType} for Landed Cost {lc.DocNum}" + (string.IsNullOrWhiteSpace(cost.Remarks) ? "" : $": {cost.Remarks}"), 254),
+                CreatedAt   = DateTime.UtcNow,
+            });
+        }
+
+        _db.Set<APInvoice.APInvoice>().Add(invoice);
+        await _db.SaveChangesAsync();
+
+        var je = _invoiceJournal.CreateJournalEntry(invoice, vendor);
+        je.BaseDocEntry = invoice.Id;
+        await _db.SaveChangesAsync();
+        return invoice;
+    }
+
+    private static string Clip(string text, int max) => text.Length <= max ? text : text[..max];
 
     private async Task<LandedCost?> Load(int id) =>
         await _db.Set<LandedCost>()

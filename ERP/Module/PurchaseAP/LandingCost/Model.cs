@@ -64,6 +64,17 @@ public class LandedCostRequest
     public List<LandedCostLineRequest> CostLines  { get; set; } = new();
 }
 
+/// <summary>Body of POST /LandingCost/{id}/Post.</summary>
+public class LandedCostPostRequest
+{
+    /// <summary>
+    /// The service (non-stock) item the vendor's bill is written with, such as "Delivery service".
+    /// Posting creates an Open A/P Invoice to the landed cost's vendor with one line per cost line,
+    /// so the amount becomes payable to that vendor and can be paid with an Outgoing Payment.
+    /// </summary>
+    public int? BillItemId { get; set; }
+}
+
 public class LandedCostLineRequest
 {
     public string  CostType { get; set; } = "Freight";

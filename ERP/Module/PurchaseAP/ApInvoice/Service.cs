@@ -85,7 +85,7 @@ public class APInvoiceJournalService : IAPInvoiceJournalService
         var received = accounts.ReceiptUnitValues(invoice.Items.Where(IsBasedOnGoodsReceipt).Select(l => l.BaseEntry));
         var lines    = invoice.Items.Select(l => new PurchaseLine(l.ItemCode, l.Quantity, l.Price, l.Total,
             PurchaseLineAccounts.RoleOf(l.ItemCode != null && items.TryGetValue(l.ItemCode, out var it) ? it : null,
-                IsBasedOnGoodsReceipt(l), PurchaseLineRole.Inventory),
+                IsBasedOnGoodsReceipt(l) || IsBilledLandedCost(l), PurchaseLineRole.Inventory),
             IsBasedOnGoodsReceipt(l) ? PurchaseLineAccounts.ClearingValueOf(received, l.BaseEntry, l.ItemCode, l.Quantity) : null)).ToList();
         PurchaseLineAccounts.AddLines(je, accounts.Split(gl, netExpense, lines), debit: true, ref lineNum, invoice.DocNum);
 
@@ -180,4 +180,14 @@ public class APInvoiceJournalService : IAPInvoiceJournalService
     public static bool IsBasedOnGoodsReceipt(APInvoiceLine line) =>
         line.BaseEntry.HasValue
         && string.Equals(line.BaseType, "GoodsReceiptPO", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// True when the line bills a posted Landed Cost. The landed cost already put the amount on the
+    /// item cost and on Inventory (Cr GR/IR), so this line clears GR/IR at its own value and moves no stock.
+    /// </summary>
+    public static bool IsBilledLandedCost(APInvoiceLine line) =>
+        line.BaseEntry.HasValue
+        && string.Equals(line.BaseType, LandedCostBaseType, StringComparison.OrdinalIgnoreCase);
+
+    public const string LandedCostBaseType = "LandedCost";
 }
