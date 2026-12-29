@@ -250,6 +250,7 @@ public class LandingCostController : ControllerBase
             earlier = await Load(baseId);
             if (earlier == null) return BadRequest("The landed cost this one corrects no longer exists.");
             if (earlier.Status != "O") return BadRequest($"{earlier.DocNum} is not open: it was already corrected by a later landed cost.");
+            if (earlier.Items.Count == 0) return BadRequest($"{earlier.DocNum} has no item rows to compare against, so it can't be corrected. Post a new landed cost for the difference instead.");
         }
         var baseRows  = earlier?.Items.ToDictionary(i => i.GoodsReceiptPOLineId) ?? new Dictionary<int, LandedCostItem>();
         var baseCost  = earlier?.CostLines.Sum(c => c.Amount) ?? 0m;
@@ -941,8 +942,9 @@ public class LandingCostController : ControllerBase
 
     private static string Clip(string text, int max) => text.Length <= max ? text : text[..max];
 
-    private async Task<LandedCost?> Load(int id) =>
-        await _db.Set<LandedCost>()
+    private async Task<LandedCost?> Load(int id)
+    {
+        var lc = await _db.Set<LandedCost>()
             .Include(x => x.Vendor)
             .Include(x => x.BaseDocs).ThenInclude(b => b.GoodsReceiptPO).ThenInclude(g => g.Vendor)
             .Include(x => x.CostLines)
@@ -950,6 +952,32 @@ public class LandingCostController : ControllerBase
             .Include(x => x.Attachments)
             .AsSplitQuery()
             .FirstOrDefaultAsync(x => x.Id == id);
+        if (lc != null) await FillLegacyItemRowsAsync(lc);
+        return lc;
+    }
+
+    // Landed costs posted before item rows were kept (before Landed Costs Phase 1) have no Items:
+    // rebuild them once from their receipts and cost lines, so the document shows its split and a
+    // correction compares against what was posted. Those landed costs had no customs, and their
+    // whole cost went to the item cost, so that is what the rows record.
+    private async Task FillLegacyItemRowsAsync(LandedCost lc)
+    {
+        if (lc.Status == "D" || lc.Items.Count > 0 || lc.CostLines.Count == 0 || lc.BaseDocs.Count == 0) return;
+        var (rows, _) = await BuildItemsAsync(lc.BaseDocs.Select(b => b.GoodsReceiptPOId).ToList(), lc.CostLines.ToList(),
+            new HashSet<int>(), new CustomsSettings(0m, lc.CustomsAffectsInventory, new()));
+        if (rows.Count == 0) return;
+        foreach (var r in rows)
+        {
+            r.CustomsRate = 0; r.CustomsRateSet = false; r.ProjectedCustoms = 0; r.CustomsValue = 0;
+            r.FobAndIncluded = r.BaseValue;
+            r.WhsPrice = r.BasePrice + r.Expenditure;
+            r.InventoryValue = r.AllocatedCost;
+            r.ExpensedValue = 0;
+            r.NewItemCost = 0;   // not known: the cost the item had then was not kept
+            lc.Items.Add(r);
+        }
+        await _db.SaveChangesAsync();
+    }
 
     private async Task<string?> ValidateAsync(LandedCostRequest? dto, bool requireBroker, int? currentId)
     {
@@ -987,8 +1015,10 @@ public class LandingCostController : ControllerBase
         bool correction = false;
         if (dto.BaseLandedCostId > 0)
         {
-            var earlier = await _db.Set<LandedCost>().Include(x => x.BaseDocs).FirstOrDefaultAsync(x => x.Id == dto.BaseLandedCostId);
+            var earlier = await Load(dto.BaseLandedCostId!.Value);
             if (earlier == null) return "The landed cost to correct was not found.";
+            if (earlier.Status == "O" && earlier.Items.Count == 0)
+                return $"{earlier.DocNum} has no item rows to compare against (its receipt lines are gone or not stock items), so it can't be corrected. Post a new landed cost for the difference instead.";
             if (earlier.Status != "O")
                 return earlier.Status == "D" ? $"{earlier.DocNum} is still a draft: edit it instead."
                                              : $"{earlier.DocNum} was already corrected; base the correction on the latest landed cost.";
