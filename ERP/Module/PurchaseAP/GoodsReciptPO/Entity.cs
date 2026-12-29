@@ -23,6 +23,11 @@ public class GoodsReceiptPO : AuditableEntity
     public BPEntity Vendor { get; set; } = null!;
     public decimal Total { get; set; }
     public string? Remarks { get; set; }
+
+    // Closed for landed costs (SAP "Close for Landed Costs"): set when a Landed Cost based on this
+    // receipt is posted, so the same receipt isn't charged twice; reopened by hand when more costs arrive.
+    public bool LandedCostClosed { get; set; }
+
     public ICollection<GoodsReceiptPOLine> Lines { get; set; } = new List<GoodsReceiptPOLine>();
 }
 

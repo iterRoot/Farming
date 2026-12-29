@@ -87,7 +87,10 @@ public class APInvoiceJournalService : IAPInvoiceJournalService
             PurchaseLineAccounts.RoleOf(l.ItemCode != null && items.TryGetValue(l.ItemCode, out var it) ? it : null,
                 IsBasedOnGoodsReceipt(l) || IsBilledLandedCost(l), PurchaseLineRole.Inventory),
             IsBasedOnGoodsReceipt(l) ? PurchaseLineAccounts.ClearingValueOf(received, l.BaseEntry, l.ItemCode, l.Quantity) : null)).ToList();
-        PurchaseLineAccounts.AddLines(je, accounts.Split(gl, netExpense, lines), debit: true, ref lineNum, invoice.DocNum);
+        // A broker's bill for a posted Landed Cost debits each cost type's allocation account (what the
+        // landed cost credited) instead of going through the usual line roles.
+        var landed = LandedCostBillAmounts(invoice, gl, netExpense);
+        PurchaseLineAccounts.AddLines(je, landed ?? accounts.Split(gl, netExpense, lines), debit: true, ref lineNum, invoice.DocNum);
 
         // Dr Input VAT — recoverable tax, only when there is tax
         if (taxAmount > 0)
@@ -183,11 +186,37 @@ public class APInvoiceJournalService : IAPInvoiceJournalService
 
     /// <summary>
     /// True when the line bills a posted Landed Cost. The landed cost already put the amount on the
-    /// item cost and on Inventory (Cr GR/IR), so this line clears GR/IR at its own value and moves no stock.
+    /// item cost and on Inventory (Cr its allocation account), so this line clears that account and moves no stock.
     /// </summary>
     public static bool IsBilledLandedCost(APInvoiceLine line) =>
         line.BaseEntry.HasValue
         && string.Equals(line.BaseType, LandedCostBaseType, StringComparison.OrdinalIgnoreCase);
 
     public const string LandedCostBaseType = "LandedCost";
+
+    // When every line bills the same posted Landed Cost (the invoice Post creates), its debit is the landed
+    // cost's own cost lines, each on its type's allocation account (Inventory Offset when the type has none).
+    // Null otherwise, or when the amounts don't match the invoice, so other invoices post as before.
+    private List<PurchaseAmount>? LandedCostBillAmounts(APInvoice invoice, GLAccountDetermination gl, decimal net)
+    {
+        if (invoice.Items.Count == 0 || !invoice.Items.All(IsBilledLandedCost)) return null;
+        var ids = invoice.Items.Select(l => l.BaseEntry!.Value).Distinct().ToList();
+        if (ids.Count != 1) return null;
+
+        var costs = _db.Set<LandingCost.LandedCostLine>().Where(c => c.LandedCostId == ids[0]).ToList();
+        if (costs.Count == 0 || costs.Sum(c => c.Amount) != net) return null;
+
+        var names = costs.Select(c => c.CostType).Distinct().ToList();
+        var own = _db.Set<LandedCostType.LandedCostType>().Where(t => names.Contains(t.Name))
+            .ToDictionary(t => t.Name, t => t.AllocationAccount);
+
+        var result = new List<PurchaseAmount>();
+        foreach (var g in costs.GroupBy(c => own.TryGetValue(c.CostType, out var a) && !string.IsNullOrWhiteSpace(a) ? a! : gl.InventoryOffset))
+        {
+            if (string.IsNullOrWhiteSpace(g.Key))
+                throw new InvalidOperationException("Inventory Offset (GR/IR clearing) account not set in GL Account Determination (KGLD), and the landed cost type has no allocation account.");
+            result.Add(new PurchaseAmount("Landed Costs Allocation", g.Key!, g.Sum(c => c.Amount)));
+        }
+        return result;
+    }
 }

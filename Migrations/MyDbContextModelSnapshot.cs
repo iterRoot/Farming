@@ -18699,6 +18699,9 @@ namespace Kamnttra.Migrations
                     b.Property<bool?>("InActive")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("LandedCostClosed")
+                        .HasColumnType("boolean");
+
                     b.Property<DateTime?>("PostingDate")
                         .HasColumnType("timestamp with time zone");
 
@@ -19260,6 +19263,21 @@ namespace Kamnttra.Migrations
                     b.Property<bool>("Active")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("AllocationAccount")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("AllocationBy")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("CashValue");
+
+                    b.Property<string>("Code")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -19309,6 +19327,13 @@ namespace Kamnttra.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("ApInvoiceId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("BillOfLadingNo")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -19329,14 +19354,32 @@ namespace Kamnttra.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<DateTime?>("DueDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("FileNo")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<Guid>("GuidId")
                         .HasColumnType("uuid");
 
                     b.Property<bool?>("InActive")
                         .HasColumnType("boolean");
 
+                    b.Property<int?>("JournalEntryId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("JournalRemarks")
+                        .HasMaxLength(254)
+                        .HasColumnType("character varying(254)");
+
                     b.Property<DateTime?>("PostingDate")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Reference")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
 
                     b.Property<string>("Remarks")
                         .HasMaxLength(500)
@@ -19350,6 +19393,10 @@ namespace Kamnttra.Migrations
                     b.Property<decimal>("Total")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
+
+                    b.Property<string>("TransportType")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -19368,6 +19415,68 @@ namespace Kamnttra.Migrations
                         {
                             t.HasCheckConstraint("CK_LandedCost_Status", "\"Status\" IN ('D','O')");
                         });
+                });
+
+            modelBuilder.Entity("KamnttraApi.Modules.PurchaseAP.LandingCost.LandedCostAttachment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ContentType")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("DeletedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(260)
+                        .HasColumnType("character varying(260)");
+
+                    b.Property<string>("FilePath")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<long>("FileSize")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("GuidId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool?>("InActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("LandedCostId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("UploadedDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LandedCostId");
+
+                    b.ToTable("LDC4", (string)null);
                 });
 
             modelBuilder.Entity("KamnttraApi.Modules.PurchaseAP.LandingCost.LandedCostBaseDoc", b =>
@@ -19418,6 +19527,117 @@ namespace Kamnttra.Migrations
                     b.ToTable("LDC1", (string)null);
                 });
 
+            modelBuilder.Entity("KamnttraApi.Modules.PurchaseAP.LandingCost.LandedCostItem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("Allocate")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal>("AllocatedCost")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("BasePrice")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.Property<decimal>("BaseValue")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("DeletedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Expenditure")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.Property<decimal>("ExpensedValue")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<int>("GoodsReceiptPOId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("GoodsReceiptPOLineId")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("GuidId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool?>("InActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal>("InventoryValue")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<string>("ItemCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<int>("ItemId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ItemName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<int>("LandedCostId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("NewItemCost")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.Property<decimal>("Quantity")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Volume")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<decimal>("Weight")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<string>("WhsCode")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<decimal>("WhsPrice")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LandedCostId");
+
+                    b.ToTable("LDC3", (string)null);
+                });
+
             modelBuilder.Entity("KamnttraApi.Modules.PurchaseAP.LandingCost.LandedCostLine", b =>
                 {
                     b.Property<int>("Id")
@@ -19426,14 +19646,21 @@ namespace Kamnttra.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("AllocationBy")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("CashValue");
+
                     b.Property<decimal>("Amount")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
 
                     b.Property<string>("CostType")
                         .IsRequired()
-                        .HasMaxLength(50)
-                        .HasColumnType("character varying(50)");
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -24771,6 +24998,17 @@ namespace Kamnttra.Migrations
                     b.Navigation("Vendor");
                 });
 
+            modelBuilder.Entity("KamnttraApi.Modules.PurchaseAP.LandingCost.LandedCostAttachment", b =>
+                {
+                    b.HasOne("KamnttraApi.Modules.PurchaseAP.LandingCost.LandedCost", "LandedCost")
+                        .WithMany("Attachments")
+                        .HasForeignKey("LandedCostId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("LandedCost");
+                });
+
             modelBuilder.Entity("KamnttraApi.Modules.PurchaseAP.LandingCost.LandedCostBaseDoc", b =>
                 {
                     b.HasOne("KamnttraApi.Modules.PurchaseAP.GoodsReceiptPO.GoodsReceiptPO", "GoodsReceiptPO")
@@ -24786,6 +25024,17 @@ namespace Kamnttra.Migrations
                         .IsRequired();
 
                     b.Navigation("GoodsReceiptPO");
+
+                    b.Navigation("LandedCost");
+                });
+
+            modelBuilder.Entity("KamnttraApi.Modules.PurchaseAP.LandingCost.LandedCostItem", b =>
+                {
+                    b.HasOne("KamnttraApi.Modules.PurchaseAP.LandingCost.LandedCost", "LandedCost")
+                        .WithMany("Items")
+                        .HasForeignKey("LandedCostId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
 
                     b.Navigation("LandedCost");
                 });
@@ -25654,9 +25903,13 @@ namespace Kamnttra.Migrations
 
             modelBuilder.Entity("KamnttraApi.Modules.PurchaseAP.LandingCost.LandedCost", b =>
                 {
+                    b.Navigation("Attachments");
+
                     b.Navigation("BaseDocs");
 
                     b.Navigation("CostLines");
+
+                    b.Navigation("Items");
                 });
 
             modelBuilder.Entity("KamnttraApi.Modules.PurchaseAP.PurchaseBlanketAgreement.PurchaseBlanketAgreement", b =>

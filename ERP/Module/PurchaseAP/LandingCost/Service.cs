@@ -4,59 +4,79 @@ using BPEntity = KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster.Bus
 
 namespace KamnttraApi.Modules.PurchaseAP.LandingCost;
 
+/// <summary>What a posted landed cost puts on the books, worked out by the controller.</summary>
+/// <param name="Inventory">Per item: the part of its allocated cost that went to stock still on hand.</param>
+/// <param name="Expensed">The part for units already sold, which goes to Price Difference.</param>
+/// <param name="Credits">Per allocation account: the cost lines it clears.</param>
+public record LandedCostPosting(
+    IReadOnlyList<(string ItemCode, decimal Amount)> Inventory,
+    decimal Expensed,
+    IReadOnlyList<(string Account, decimal Amount)> Credits);
+
 public interface ILandedCostJournalService
 {
-    JournalEntry CreateJournalEntry(LandedCost landedCost, BPEntity vendor);
+    JournalEntry CreateJournalEntry(LandedCost landedCost, BPEntity broker, LandedCostPosting posting);
+
+    /// <summary>A cost type's allocation account, or Inventory Offset (GR/IR) when it has none.</summary>
+    string AllocationAccountOf(string costType, GLAccountDetermination gl);
 }
 
-// Mirrors GoodsReceiptPOJournalService's own Dr-Inventory/Cr-clearing pattern:
-// the extra cost capitalises straight into Inventory, offset against the
-// landed-cost vendor (freight forwarder, customs agent...) the same way a
-// GRPO offsets against the goods vendor before the AP invoice arrives.
+// Dr Inventory (per item-group override) for the cost of stock still on hand,
+// Dr Price Difference for the share of units already sold,
+// Cr each cost type's allocation account (default Inventory Offset / GR/IR) — cleared again by the
+// broker's A/P service invoice, which debits the same account against Accounts Payable.
 public class LandedCostJournalService : ILandedCostJournalService
 {
     private readonly MyDbContext _db;
-    public LandedCostJournalService(MyDbContext db) { _db = db; }
+    private readonly GLAccountResolver _resolver;
 
-    public JournalEntry CreateJournalEntry(LandedCost landedCost, BPEntity vendor)
+    public LandedCostJournalService(MyDbContext db, GLAccountResolver resolver)
+    {
+        _db = db;
+        _resolver = resolver;
+    }
+
+    public string AllocationAccountOf(string costType, GLAccountDetermination gl)
+    {
+        var own = _db.Set<LandedCostType.LandedCostType>()
+            .Where(t => t.Name == costType).Select(t => t.AllocationAccount).FirstOrDefault();
+        var code = string.IsNullOrWhiteSpace(own) ? gl.InventoryOffset : own;
+        if (string.IsNullOrWhiteSpace(code))
+            throw new InvalidOperationException(
+                $"{costType} has no allocation account and Inventory Offset (GR/IR clearing) is not set in GL Account Determination (KGLD). " +
+                "Set one of them (Administration › Set Up › Purchasing › Landed Costs, or GL Account Determination).");
+        return code!;
+    }
+
+    public JournalEntry CreateJournalEntry(LandedCost landedCost, BPEntity broker, LandedCostPosting posting)
     {
         var gl = _db.Set<GLAccountDetermination>().FirstOrDefault()
                  ?? throw new InvalidOperationException(
                      "GL Account Determination (KGLD) not configured. " +
-                     "Go to Administration → GL Account Determination and add " +
-                     "InventoryAccount and InventoryOffset.");
+                     "Go to Administration → GL Account Determination and add InventoryAccount and InventoryOffset.");
 
-        var inventoryCode = gl.InventoryAccount;
-        var offsetCode    = gl.InventoryOffset;
-
-        if (string.IsNullOrWhiteSpace(inventoryCode))
-            throw new InvalidOperationException("Inventory account not set in GL Account Determination (KGLD).");
-        if (string.IsNullOrWhiteSpace(offsetCode))
-            throw new InvalidOperationException("Inventory Offset (GR/IR clearing) account not set in GL Account Determination (KGLD).");
-
-        var totalCost = landedCost.CostLines.Sum(c => c.Amount);
-        if (totalCost <= 0)
-            throw new InvalidOperationException($"Cannot post Landed Cost {landedCost.DocNum}: total is {totalCost}.");
+        var totalCredit = posting.Credits.Sum(c => c.Amount);
+        if (totalCredit <= 0)
+            throw new InvalidOperationException($"Cannot post Landed Cost {landedCost.DocNum}: total is {totalCredit}.");
 
         var postingDate = landedCost.PostingDate ?? landedCost.DocDate ?? DateTime.UtcNow;
+        var memo = string.IsNullOrWhiteSpace(landedCost.JournalRemarks)
+            ? DefaultJournalRemarks(landedCost.DocNum)
+            : landedCost.JournalRemarks!.Trim();
 
         var je = new JournalEntry
         {
             JrnlNo          = JournalEntryNumberService.Next(_db, postingDate),
             TransDate       = postingDate,
-            DueDate         = postingDate,
+            DueDate         = landedCost.DueDate ?? postingDate,
             DocDate         = landedCost.DocDate ?? postingDate,
             RefNo           = landedCost.DocNum,
-            Memo            = $"Landed Cost {landedCost.DocNum} - {vendor.CardName}",
+            Memo            = memo.Length > 254 ? memo[..254] : memo,
             TransType       = "LandedCost",
             BaseDocEntry    = landedCost.Id,
             BaseDocType     = "KLDC",
             Currency        = "USD",
             ExchangeRate    = 1,
-            TotalDebit      = 0,
-            TotalCredit     = 0,
-            TotalFC         = 0,
-            TotalLC         = 0,
             Status          = "O",
             IsAutoGenerated = true,
             VersionNum      = 1,
@@ -65,46 +85,43 @@ public class LandedCostJournalService : ILandedCostJournalService
         };
 
         int lineNum = 1;
-
-        // Dr Inventory — the extra cost capitalises into the goods already received
-        je.Lines.Add(new JournalEntryLine
+        void Add(string account, string name, decimal debit, decimal credit, string lineMemo, bool broker_ = false)
         {
-            LineNum     = lineNum++,
-            AccountCode = inventoryCode,
-            AccountName = "Inventory",
-            CardCode    = null,
-            CardName    = null,
-            Debit       = totalCost,
-            Credit      = 0,
-            DebitLC     = totalCost,
-            CreditLC    = 0,
-            DebitFC     = 0,
-            CreditFC    = 0,
-            LineMemo    = $"Landed cost allocated — {landedCost.DocNum}",
-            TaxAmount   = 0,
-            CreatedAt   = DateTime.UtcNow,
-            InActive    = false,
-        });
+            if (debit == 0 && credit == 0) return;
+            je.Lines.Add(new JournalEntryLine
+            {
+                LineNum = lineNum++, AccountCode = account, AccountName = name,
+                CardCode = broker_ ? broker.Code : null, CardName = broker_ ? broker.CardName : null,
+                Debit = debit, Credit = credit, DebitLC = debit, CreditLC = credit, DebitFC = 0, CreditFC = 0,
+                LineMemo = lineMemo, TaxAmount = 0, CreatedAt = DateTime.UtcNow, InActive = false,
+            });
+        }
 
-        // Cr Inventory Offset — payable to the vendor who billed the landed costs
-        je.Lines.Add(new JournalEntryLine
+        // Dr Inventory — the cost of goods still on hand, split by item group like a goods receipt.
+        var inventoryTotal = posting.Inventory.Sum(i => i.Amount);
+        if (inventoryTotal != 0)
         {
-            LineNum     = lineNum++,
-            AccountCode = offsetCode,
-            AccountName = "GR/IR Clearing",
-            CardCode    = vendor.Code,
-            CardName    = vendor.CardName,
-            Debit       = 0,
-            Credit      = totalCost,
-            DebitLC     = 0,
-            CreditLC    = totalCost,
-            DebitFC     = 0,
-            CreditFC    = 0,
-            LineMemo    = $"Landed cost clearing — {landedCost.DocNum}",
-            TaxAmount   = 0,
-            CreatedAt   = DateTime.UtcNow,
-            InActive    = false,
-        });
+            if (string.IsNullOrWhiteSpace(gl.InventoryAccount))
+                throw new InvalidOperationException("Inventory account not set in GL Account Determination (KGLD).");
+            foreach (var (account, amount) in _resolver.SplitByItemGroup("InventoryAccount", gl.InventoryAccount, inventoryTotal,
+                         posting.Inventory.Select(i => ((string?)i.ItemCode, i.Amount))))
+                Add(account, "Inventory", amount, 0, $"Landed cost allocated — {landedCost.DocNum}");
+        }
+
+        // Dr Price Difference — the share of units already sold: they left stock at the old cost.
+        if (posting.Expensed != 0)
+        {
+            var code = !string.IsNullOrWhiteSpace(gl.PriceDifference) ? gl.PriceDifference : gl.CostOfGoodsSold;
+            if (string.IsNullOrWhiteSpace(code))
+                throw new InvalidOperationException(
+                    "Part of this landed cost belongs to units already sold, which goes to Price Difference, " +
+                    "but neither Price Difference nor Cost of Goods Sold is set in GL Account Determination (KGLD).");
+            Add(code!, "Price Difference", posting.Expensed, 0, $"Landed cost on units already sold — {landedCost.DocNum}");
+        }
+
+        // Cr each allocation account — the broker's A/P invoice clears it.
+        foreach (var (account, amount) in posting.Credits.GroupBy(c => c.Account).Select(g => (g.Key, g.Sum(x => x.Amount))))
+            Add(account, "Landed Costs Allocation", 0, amount, $"Landed cost clearing — {landedCost.DocNum}", broker_: true);
 
         var totalDr = je.Lines.Sum(l => l.Debit);
         var totalCr = je.Lines.Sum(l => l.Credit);
@@ -119,4 +136,6 @@ public class LandedCostJournalService : ILandedCostJournalService
         _db.Set<JournalEntry>().Add(je);
         return je;
     }
+
+    public static string DefaultJournalRemarks(string docNum) => $"Landed Costs — {docNum}";
 }
