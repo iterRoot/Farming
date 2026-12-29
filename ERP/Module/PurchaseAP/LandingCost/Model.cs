@@ -35,6 +35,12 @@ public class LandedCostResponse
     public decimal   GoodsValue       { get; set; }   // receipts' net value of the rows
     public decimal   TotalFreight     { get; set; }   // sum of AllocatedCost over the rows
     public decimal   AmountToBalance  { get; set; }   // Total − TotalFreight; must be 0 to post
+    // Customs
+    public decimal?  ActualCustoms           { get; set; }   // as entered (null → projected)
+    public bool      CustomsAffectsInventory { get; set; }
+    public decimal   ProjectedCustoms        { get; set; }   // sum over the rows
+    public decimal   CustomsTotal            { get; set; }   // customs charged: sum of the rows' customs value
+    public decimal   TotalCosts              { get; set; }   // TotalFreight + CustomsTotal (what the broker bills)
     public List<string> Problems      { get; set; } = new();   // what would stop it posting
 
     public List<LandedCostBaseDocResponse>    BaseDocs    { get; set; } = new();
@@ -60,6 +66,7 @@ public class LandedCostLineResponse
     public string  AllocationBy { get; set; } = null!;
     public decimal Amount       { get; set; }
     public decimal Factor       { get; set; }   // % of the receipts' net value
+    public bool    IncludeForCustoms { get; set; }
     public string? Remarks      { get; set; }
 }
 
@@ -83,6 +90,14 @@ public class LandedCostItemResponse
     public decimal Expenditure          { get; set; }
     public decimal WhsPrice             { get; set; }
     public decimal Total                { get; set; }   // WhsPrice × Quantity
+    public string? CustomsGroup         { get; set; }
+    public decimal CustomsRate          { get; set; }
+    public bool    CustomsRateSet       { get; set; }
+    public decimal FobAndIncluded       { get; set; }
+    public decimal ProjectedCustoms     { get; set; }
+    public decimal CustomsValue         { get; set; }
+    public string? ReleaseNo            { get; set; }
+    public decimal TotalCosts           { get; set; }   // AllocatedCost + CustomsValue
     public decimal InventoryValue       { get; set; }
     public decimal ExpensedValue        { get; set; }
     public decimal NewItemCost          { get; set; }
@@ -134,6 +149,10 @@ public class LandedCostRequest
     public List<LandedCostLineRequest> CostLines  { get; set; } = new();
     /// <summary>Receipt lines switched off for costs (Expenditure off), by Goods Receipt PO line id.</summary>
     public List<int>             ExcludedReceiptLineIds { get; set; } = new();
+    // Customs
+    public decimal?              ActualCustoms           { get; set; }   // the customs bill; null → projected
+    public bool                  CustomsAffectsInventory { get; set; } = true;
+    public List<LandedCostItemOverride> ItemOverrides    { get; set; } = new();   // per-row customs rate / release no.
 }
 
 /// <summary>Body of POST /LandingCost/{id}/Post.</summary>
@@ -153,5 +172,14 @@ public class LandedCostLineRequest
     /// <summary>Empty takes the cost type's own Allocation By.</summary>
     public string? AllocationBy { get; set; }
     public decimal Amount       { get; set; }
+    public bool    IncludeForCustoms { get; set; }
     public string? Remarks      { get; set; }
+}
+
+/// <summary>A row's own customs rate (instead of its duty group's) and customs release number.</summary>
+public class LandedCostItemOverride
+{
+    public int      GoodsReceiptPOLineId { get; set; }
+    public decimal? CustomsRate          { get; set; }
+    public string?  ReleaseNo            { get; set; }
 }

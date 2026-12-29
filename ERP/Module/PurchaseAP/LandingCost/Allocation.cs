@@ -3,7 +3,7 @@ using KamnttraApi.Modules.PurchaseAP.LandedCostType;
 namespace KamnttraApi.Modules.PurchaseAP.LandingCost;
 
 /// <summary>One receipt line as the allocation sees it.</summary>
-public record AllocationRow(decimal Quantity, decimal BaseValue, decimal Weight, decimal Volume, bool Allocate);
+public record AllocationRow(decimal Quantity, decimal BaseValue, decimal Weight, decimal Volume, bool Allocate, decimal CustomsValue = 0);
 
 /// <summary>One cost to split: its amount and how.</summary>
 public record AllocationCost(string CostType, decimal Amount, string AllocationBy);
@@ -12,7 +12,9 @@ public record AllocationCost(string CostType, decimal Amount, string AllocationB
 public record AllocationResult(decimal AllocatedCost, decimal Expenditure);
 
 // Splits each cost over the rows that take costs (Allocate), by that cost's own method:
-//   CashValue → the row's net value on the receipt     Quantity → its quantity
+//   CashValue → the row's net value on the receipt (SAP "Cash Value Before Customs")
+//   CashValueAfterCustoms → that value plus the row's customs
+//   Quantity  → its quantity
 //   Weight    → quantity × the item's purchase weight   Volume   → quantity × purchase volume
 //   Equal     → the same share for every row
 // Each cost is rounded to cents and the rounding remainder goes to the row with the largest
@@ -65,6 +67,7 @@ public static class LandedCostAllocator
         LandedCostAllocation.Weight   => r.Weight,
         LandedCostAllocation.Volume   => r.Volume,
         LandedCostAllocation.Equal    => 1m,
+        LandedCostAllocation.CashValueAfterCustoms => r.BaseValue + r.CustomsValue,
         _                             => r.BaseValue,
     };
 
@@ -74,4 +77,50 @@ public static class LandedCostAllocator
         LandedCostAllocation.Volume => $"{costType} is allocated by volume, but none of the items that take costs has a purchase volume. Set Purchase Volume in Item Master Data, or allocate it another way.",
         _ => $"{costType} has nothing to be allocated to: switch on Expenditure for at least one item with a quantity and value.",
     };
+}
+
+/// <summary>One row as the customs calculation sees it: quantity, net value and duty rate (%).</summary>
+public record CustomsRow(decimal Quantity, decimal BaseValue, decimal Rate);
+
+/// <summary>A row's customs: FOB value plus its share of the included costs, projected and charged customs.</summary>
+public record CustomsResult(decimal FobAndIncluded, decimal Projected, decimal Value);
+
+// SAP's customs on a landed cost:
+//   FOB and included costs = the row's net value + (costs included for customs ÷ total quantity) × its quantity
+//   Projected customs      = FOB and included costs × the row's duty rate
+//   Customs value          = the actual customs (the customs bill; defaults to the projected total) spread
+//                            over the rows in proportion to their projected customs.
+// Every split is rounded to cents with the remainder on the row with the largest basis, so the rows add up
+// exactly.
+public static class CustomsCalculator
+{
+    public static List<CustomsResult> Calculate(IReadOnlyList<CustomsRow> rows, decimal includedCosts, decimal? actualCustoms)
+    {
+        var n = rows.Count;
+        if (n == 0) return new();
+
+        var included = Split(includedCosts, rows.Select(r => Math.Max(0m, r.Quantity)).ToArray());
+        var fob      = rows.Select((r, i) => r.BaseValue + included[i]).ToArray();
+        var projected = rows.Select((r, i) => Math.Round(fob[i] * Math.Max(0m, r.Rate) / 100m, 2)).ToArray();
+        var projectedTotal = projected.Sum();
+
+        decimal[] value;
+        var actual = actualCustoms ?? projectedTotal;
+        if (actual == projectedTotal) value = projected;
+        else if (projectedTotal > 0) value = Split(actual, projected);
+        else if (fob.Sum() > 0) value = Split(actual, fob);
+        else value = Split(actual, Enumerable.Repeat(1m, n).ToArray());
+
+        return Enumerable.Range(0, n).Select(i => new CustomsResult(fob[i], projected[i], value[i])).ToList();
+    }
+
+    private static decimal[] Split(decimal amount, decimal[] basis)
+    {
+        var shares = new decimal[basis.Length];
+        var total = basis.Sum();
+        if (amount == 0 || total <= 0) return shares;
+        for (var i = 0; i < basis.Length; i++) shares[i] = Math.Round(amount * basis[i] / total, 2);
+        shares[Array.IndexOf(basis, basis.Max())] += amount - shares.Sum();
+        return shares;
+    }
 }

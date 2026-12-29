@@ -41,6 +41,15 @@ public class LandedCost : AuditableEntity
     public int?      JournalEntryId { get; set; }
     public int?      ApInvoiceId    { get; set; }
 
+    // Customs (SAP Items-tab footer). Each row's projected customs = (its FOB value + its share of the
+    // costs marked Include for Customs) × its duty group's rate. ActualCustoms is the amount on the
+    // customs bill (null → the projected total), spread over the rows in proportion to their projected
+    // customs. CustomsAffectsInventory off sends customs to each duty group's customs expense account
+    // instead of into item cost.
+    public decimal?  ActualCustoms           { get; set; }
+    public bool      CustomsAffectsInventory { get; set; } = true;
+    public decimal   CustomsTotal            { get; set; }   // customs actually charged, snapshot at Post
+
     public ICollection<LandedCostBaseDoc>    BaseDocs    { get; set; } = new List<LandedCostBaseDoc>();
     public ICollection<LandedCostLine>       CostLines   { get; set; } = new List<LandedCostLine>();
     public ICollection<LandedCostItem>       Items       { get; set; } = new List<LandedCostItem>();
@@ -71,6 +80,7 @@ public class LandedCostLine : AuditableEntity
     public string  CostType     { get; set; } = "Freight";  // a LandedCostType's Name
     public string  AllocationBy { get; set; } = LandedCostType.LandedCostAllocation.CashValue;  // defaults from the type
     public decimal Amount       { get; set; }
+    public bool    IncludeForCustoms { get; set; }   // counted in the customs value (FOB + included costs)
     public string? Remarks      { get; set; }
 }
 
@@ -100,7 +110,16 @@ public class LandedCostItem : AuditableEntity
 
     public decimal AllocatedCost { get; set; }   // landed costs put on this row
     public decimal Expenditure   { get; set; }   // AllocatedCost ÷ Quantity
-    public decimal WhsPrice      { get; set; }   // BasePrice + Expenditure
+    public decimal WhsPrice      { get; set; }   // BasePrice + Expenditure (+ customs per unit when customs affect inventory)
+    // Customs: the item's duty group and rate (the rate can be changed per row), the FOB value plus its
+    // share of the costs included for customs, projected customs, and the customs actually charged.
+    public string? CustomsGroup     { get; set; }
+    public decimal CustomsRate      { get; set; }
+    public bool    CustomsRateSet   { get; set; }   // the rate was typed on this row, not taken from the group
+    public decimal FobAndIncluded   { get; set; }
+    public decimal ProjectedCustoms { get; set; }
+    public decimal CustomsValue     { get; set; }
+    public string? ReleaseNo        { get; set; }   // customs release number
 
     // Filled at Post: how much of the row's cost went to stock still on hand, how much to
     // Price Difference for units already sold, and the item's cost afterwards.
@@ -141,6 +160,9 @@ public class LandedCostConfig : IEntityTypeConfiguration<LandedCost>
         b.Property(x => x.BillOfLadingNo).HasMaxLength(100);
         b.Property(x => x.TransportType).HasMaxLength(50);
         b.Property(x => x.JournalRemarks).HasMaxLength(254);
+        b.Property(x => x.ActualCustoms).HasPrecision(18, 2);
+        b.Property(x => x.CustomsTotal).HasPrecision(18, 2);
+        b.Property(x => x.CustomsAffectsInventory).HasDefaultValue(true);
 
         b.HasOne(x => x.Vendor)
          .WithMany()
@@ -195,7 +217,7 @@ public class LandedCostLineConfig : IEntityTypeConfiguration<LandedCostLine>
         b.HasKey(x => x.Id);
 
         b.Property(x => x.CostType).HasMaxLength(100).IsRequired();
-        b.Property(x => x.AllocationBy).HasMaxLength(20).IsRequired().HasDefaultValue(LandedCostType.LandedCostAllocation.CashValue);
+        b.Property(x => x.AllocationBy).HasMaxLength(30).IsRequired().HasDefaultValue(LandedCostType.LandedCostAllocation.CashValue);
         b.Property(x => x.Amount).HasPrecision(18, 2);
         b.Property(x => x.Remarks).HasMaxLength(500);
     }
@@ -210,6 +232,11 @@ public class LandedCostItemConfig : IEntityTypeConfiguration<LandedCostItem>
         b.Property(x => x.ItemCode).HasMaxLength(50).IsRequired();
         b.Property(x => x.ItemName).HasMaxLength(200);
         b.Property(x => x.WhsCode).HasMaxLength(50);
+        b.Property(x => x.CustomsGroup).HasMaxLength(50);
+        b.Property(x => x.ReleaseNo).HasMaxLength(50);
+        b.Property(x => x.CustomsRate).HasPrecision(9, 4);
+        foreach (var p in new[] { nameof(LandedCostItem.FobAndIncluded), nameof(LandedCostItem.ProjectedCustoms), nameof(LandedCostItem.CustomsValue) })
+            b.Property(p).HasPrecision(18, 2);
         foreach (var p in new[] { nameof(LandedCostItem.Quantity), nameof(LandedCostItem.Weight), nameof(LandedCostItem.Volume) })
             b.Property(p).HasPrecision(18, 4);
         foreach (var p in new[] { nameof(LandedCostItem.BasePrice), nameof(LandedCostItem.Expenditure), nameof(LandedCostItem.WhsPrice), nameof(LandedCostItem.NewItemCost) })

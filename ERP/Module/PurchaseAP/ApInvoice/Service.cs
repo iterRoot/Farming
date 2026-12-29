@@ -204,7 +204,10 @@ public class APInvoiceJournalService : IAPInvoiceJournalService
         if (ids.Count != 1) return null;
 
         var costs = _db.Set<LandingCost.LandedCostLine>().Where(c => c.LandedCostId == ids[0]).ToList();
-        if (costs.Count == 0 || costs.Sum(c => c.Amount) != net) return null;
+        // Customs on the landed cost, per duty group (each clears its own customs allocation account).
+        var customs = _db.Set<LandingCost.LandedCostItem>().Where(i => i.LandedCostId == ids[0] && i.CustomsValue != 0)
+            .Select(i => new { i.CustomsGroup, i.CustomsValue }).ToList();
+        if (costs.Sum(c => c.Amount) + customs.Sum(c => c.CustomsValue) != net || (costs.Count == 0 && customs.Count == 0)) return null;
 
         var names = costs.Select(c => c.CostType).Distinct().ToList();
         var own = _db.Set<LandedCostType.LandedCostType>().Where(t => names.Contains(t.Name))
@@ -216,6 +219,18 @@ public class APInvoiceJournalService : IAPInvoiceJournalService
             if (string.IsNullOrWhiteSpace(g.Key))
                 throw new InvalidOperationException("Inventory Offset (GR/IR clearing) account not set in GL Account Determination (KGLD), and the landed cost type has no allocation account.");
             result.Add(new PurchaseAmount("Landed Costs Allocation", g.Key!, g.Sum(c => c.Amount)));
+        }
+        if (customs.Count > 0)
+        {
+            var groupCodes = customs.Select(c => c.CustomsGroup).Where(c => c != null).Distinct().ToList();
+            var groups = _db.Set<Inventory.DutyGroups.DutyGroup>().Where(d => groupCodes.Contains(d.Code))
+                .ToDictionary(d => d.Code, d => d.CustomsAllocationAccount);
+            foreach (var g in customs.GroupBy(c => c.CustomsGroup != null && groups.TryGetValue(c.CustomsGroup, out var a) && !string.IsNullOrWhiteSpace(a) ? a! : gl.InventoryOffset))
+            {
+                if (string.IsNullOrWhiteSpace(g.Key))
+                    throw new InvalidOperationException("Inventory Offset (GR/IR clearing) account not set in GL Account Determination (KGLD), and the duty group has no customs allocation account.");
+                result.Add(new PurchaseAmount("Customs Allocation", g.Key!, g.Sum(c => c.CustomsValue)));
+            }
         }
         return result;
     }

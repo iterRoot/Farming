@@ -13824,6 +13824,14 @@ namespace Kamnttra.Migrations
                     b.Property<Guid?>("CreatedBy")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("CustomsAllocationAccount")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("CustomsExpenseAccount")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -19270,8 +19278,8 @@ namespace Kamnttra.Migrations
                     b.Property<string>("AllocationBy")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
                         .HasDefaultValue("CashValue");
 
                     b.Property<string>("Code")
@@ -19327,6 +19335,10 @@ namespace Kamnttra.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<decimal?>("ActualCustoms")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
                     b.Property<int?>("ApInvoiceId")
                         .HasColumnType("integer");
 
@@ -19339,6 +19351,15 @@ namespace Kamnttra.Migrations
 
                     b.Property<Guid?>("CreatedBy")
                         .HasColumnType("uuid");
+
+                    b.Property<bool>("CustomsAffectsInventory")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<decimal>("CustomsTotal")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
 
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("timestamp with time zone");
@@ -19556,6 +19577,21 @@ namespace Kamnttra.Migrations
                     b.Property<Guid?>("CreatedBy")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("CustomsGroup")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<decimal>("CustomsRate")
+                        .HasPrecision(9, 4)
+                        .HasColumnType("numeric(9,4)");
+
+                    b.Property<bool>("CustomsRateSet")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal>("CustomsValue")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -19567,6 +19603,10 @@ namespace Kamnttra.Migrations
                         .HasColumnType("numeric(18,6)");
 
                     b.Property<decimal>("ExpensedValue")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("FobAndIncluded")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
 
@@ -19605,9 +19645,17 @@ namespace Kamnttra.Migrations
                         .HasPrecision(18, 6)
                         .HasColumnType("numeric(18,6)");
 
+                    b.Property<decimal>("ProjectedCustoms")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
                     b.Property<decimal>("Quantity")
                         .HasPrecision(18, 4)
                         .HasColumnType("numeric(18,4)");
+
+                    b.Property<string>("ReleaseNo")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -19649,8 +19697,8 @@ namespace Kamnttra.Migrations
                     b.Property<string>("AllocationBy")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
                         .HasDefaultValue("CashValue");
 
                     b.Property<decimal>("Amount")
@@ -19678,6 +19726,9 @@ namespace Kamnttra.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<bool?>("InActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IncludeForCustoms")
                         .HasColumnType("boolean");
 
                     b.Property<int>("LandedCostId")

@@ -13,6 +13,7 @@ using GoodsReceiptPOEntity = KamnttraApi.Modules.PurchaseAP.GoodsReceiptPO.Goods
 using InventoryBalance = KamnttraApi.Modules.Sale.Inventory.Inventory;
 using StockLedger = KamnttraApi.Modules.InventoryManagement.InventoryJournal.InventoryJournal;
 using CostTypeEntity = KamnttraApi.Modules.PurchaseAP.LandedCostType.LandedCostType;
+using DutyGroupEntity = KamnttraApi.Modules.Inventory.DutyGroups.DutyGroup;
 
 namespace KamnttraApi.Modules.PurchaseAP.LandingCost;
 
@@ -23,6 +24,7 @@ namespace KamnttraApi.Modules.PurchaseAP.LandingCost;
 //   • Costs        — cost lines, each split by its own method (cash value, quantity, weight, volume, equal);
 //   • Vendors      — the goods suppliers on the receipts;
 //   • Details      — bill of lading number and transport type;
+//   • Customs      — each item's duty group and rate, projected and actual customs (Phase 2);
 //   • Attachments.
 // Posting raises each item's moving-average cost, writes value-only stock ledger rows, posts the journal
 // entry, closes the receipts for further landed costs and bills the broker on an A/P service invoice.
@@ -129,7 +131,7 @@ public class LandingCostController : ControllerBase
         var lc = new LandedCost { DocNum = "", Status = "D" };
         Apply(lc, dto);
         lc.CostLines = await CostLinesFrom(dto);
-        var (items, problems) = await BuildItemsAsync(dto.GoodsReceiptPOIds.Distinct().ToList(), lc.CostLines.ToList(), dto.ExcludedReceiptLineIds.ToHashSet());
+        var (items, problems) = await BuildItemsAsync(dto.GoodsReceiptPOIds.Distinct().ToList(), lc.CostLines.ToList(), dto.ExcludedReceiptLineIds.ToHashSet(), CustomsOf(lc, dto.ItemOverrides));
         lc.BaseDocs = dto.GoodsReceiptPOIds.Distinct().Select(gid => new LandedCostBaseDoc { GoodsReceiptPOId = gid }).ToList();
         if (dto.VendorId > 0) lc.Vendor = (await _db.Set<BPEntity>().FirstOrDefaultAsync(x => x.Id == dto.VendorId))!;
         return Ok(await Describe(lc, items, problems));
@@ -154,9 +156,9 @@ public class LandingCostController : ControllerBase
         Apply(lc, dto);
         lc.BaseDocs  = dto.GoodsReceiptPOIds.Distinct().Select(gid => new LandedCostBaseDoc { GoodsReceiptPOId = gid }).ToList();
         lc.CostLines = await CostLinesFrom(dto);
-        var (items, _) = await BuildItemsAsync(dto.GoodsReceiptPOIds.Distinct().ToList(), lc.CostLines.ToList(), dto.ExcludedReceiptLineIds.ToHashSet());
+        var (items, _) = await BuildItemsAsync(dto.GoodsReceiptPOIds.Distinct().ToList(), lc.CostLines.ToList(), dto.ExcludedReceiptLineIds.ToHashSet(), CustomsOf(lc, dto.ItemOverrides));
         lc.Items = items;
-        lc.Total = lc.CostLines.Sum(c => c.Amount);
+        lc.Total = lc.CostLines.Sum(c => c.Amount) + items.Sum(i => i.CustomsValue);
 
         _db.Set<LandedCost>().Add(lc);
         await _db.SaveChangesAsync();
@@ -184,9 +186,9 @@ public class LandingCostController : ControllerBase
         _db.RemoveRange(lc.Items);
         lc.BaseDocs  = dto.GoodsReceiptPOIds.Distinct().Select(gid => new LandedCostBaseDoc { GoodsReceiptPOId = gid }).ToList();
         lc.CostLines = await CostLinesFrom(dto);
-        var (items, _) = await BuildItemsAsync(dto.GoodsReceiptPOIds.Distinct().ToList(), lc.CostLines.ToList(), dto.ExcludedReceiptLineIds.ToHashSet());
+        var (items, _) = await BuildItemsAsync(dto.GoodsReceiptPOIds.Distinct().ToList(), lc.CostLines.ToList(), dto.ExcludedReceiptLineIds.ToHashSet(), CustomsOf(lc, dto.ItemOverrides));
         lc.Items = items;
-        lc.Total = lc.CostLines.Sum(c => c.Amount);
+        lc.Total = lc.CostLines.Sum(c => c.Amount) + items.Sum(i => i.CustomsValue);
 
         await _db.SaveChangesAsync();
         return NoContent();
@@ -227,10 +229,8 @@ public class LandingCostController : ControllerBase
         if (PurchaseLineAccounts.IsStocked(billItem))
             return BadRequest($"{billItem.ItemCode} is a stock item. Bill landed costs with a service or non-stock item.");
         if (!lc.BaseDocs.Any()) return BadRequest("Add at least one Goods Receipt PO to allocate costs against.");
-        if (!lc.CostLines.Any()) return BadRequest("Add at least one cost line.");
 
         var totalCost = lc.CostLines.Sum(c => c.Amount);
-        if (totalCost <= 0) return BadRequest("Total landed cost must be greater than zero.");
 
         var closed = lc.BaseDocs.Where(b => b.GoodsReceiptPO.LandedCostClosed).Select(b => b.GoodsReceiptPO.DocNum).ToList();
         if (closed.Count > 0)
@@ -238,15 +238,25 @@ public class LandingCostController : ControllerBase
 
         // Rebuild the rows from the receipts as they are now, keeping the user's Expenditure switches.
         var excluded = lc.Items.Where(i => !i.Allocate).Select(i => i.GoodsReceiptPOLineId).ToHashSet();
-        var (rows, problems) = await BuildItemsAsync(lc.BaseDocs.Select(b => b.GoodsReceiptPOId).ToList(), lc.CostLines.ToList(), excluded);
+        var overrides = lc.Items.Select(i => new LandedCostItemOverride
+        {
+            GoodsReceiptPOLineId = i.GoodsReceiptPOLineId, CustomsRate = i.CustomsRateSet ? i.CustomsRate : null, ReleaseNo = i.ReleaseNo,
+        }).ToList();
+        var (rows, problems) = await BuildItemsAsync(lc.BaseDocs.Select(b => b.GoodsReceiptPOId).ToList(), lc.CostLines.ToList(), excluded, CustomsOf(lc, overrides));
         if (problems.Count > 0) return BadRequest(string.Join("\n", problems));
         if (rows.Count == 0) return BadRequest("The selected Goods Receipt PO(s) have no stock lines to allocate against.");
+
+        var totalCustoms = rows.Sum(r => r.CustomsValue);
+        if (totalCost + totalCustoms <= 0) return BadRequest("Add at least one cost line, or customs, greater than zero.");
+        var affects = lc.CustomsAffectsInventory;
+        // What each row adds to item cost: its landed costs, plus its customs when customs affect inventory.
+        decimal Capitalized(LandedCostItem r) => r.AllocatedCost + (affects ? r.CustomsValue : 0m);
 
         var amountToBalance = totalCost - rows.Sum(r => r.AllocatedCost);
         if (amountToBalance != 0)
             return BadRequest($"Amount to Balance is {amountToBalance:N2}: the items don't take the whole {totalCost:N2}. Recalculate before posting.");
 
-        var charged = rows.Where(r => r.AllocatedCost != 0).ToList();
+        var charged = rows.Where(r => Capitalized(r) != 0).ToList();
         var items = await _db.Set<ItemsMaster>().Where(i => charged.Select(r => r.ItemId).Contains(i.Id)).ToDictionaryAsync(i => i.Id);
         var notAverage = charged.Where(r => Valuation.Of(items[r.ItemId].ValuationMethod) != Valuation.MovingAverage)
                                 .Select(r => r.ItemCode).Distinct().ToList();
@@ -255,6 +265,7 @@ public class LandingCostController : ControllerBase
 
         var gl = await _db.Set<GLAccountDetermination>().FirstOrDefaultAsync();
         if (gl == null) return BadRequest("GL Account Determination (KGLD) not configured.");
+        var dutyGroups = await DutyGroupsAsync();
 
         using var tx = await _db.Database.BeginTransactionAsync();
         try
@@ -269,7 +280,7 @@ public class LandingCostController : ControllerBase
             foreach (var group in charged.GroupBy(r => r.ItemId))
             {
                 var item       = items[group.Key];
-                var allocated  = group.Sum(r => r.AllocatedCost);
+                var allocated  = group.Sum(r => Capitalized(r));
                 var receiptQty = group.Sum(r => r.Quantity);
                 var stock      = await _db.Set<InventoryBalance>().Where(b => b.ItemsCode == item.ItemCode).ToListAsync();
                 var onHand     = stock.Sum(b => b.Balance);
@@ -315,31 +326,50 @@ public class LandingCostController : ControllerBase
                 {
                     var r = list[i];
                     var share = i == list.Count - 1 ? toStock - givenStock
-                        : (allocated != 0 ? Math.Round(toStock * r.AllocatedCost / allocated, 2) : 0m);
+                        : (allocated != 0 ? Math.Round(toStock * Capitalized(r) / allocated, 2) : 0m);
                     givenStock += share;
                     r.InventoryValue = share;
-                    r.ExpensedValue  = r.AllocatedCost - share;
+                    r.ExpensedValue  = Capitalized(r) - share;
                     r.NewItemCost    = item.ItemCost;
                 }
             }
-            foreach (var r in rows.Where(r => r.AllocatedCost == 0 && items.TryGetValue(r.ItemId, out _)))
-                r.NewItemCost = items[r.ItemId].ItemCost;
+            foreach (var r in rows.Where(r => Capitalized(r) == 0))
+            {
+                var item = items.GetValueOrDefault(r.ItemId) ?? await _db.Set<ItemsMaster>().FirstOrDefaultAsync(x => x.Id == r.ItemId);
+                if (item != null) r.NewItemCost = item.ItemCost;
+            }
+
+            // Customs that don't affect inventory go to each duty group's customs expense account.
+            var expenses = new List<(string Account, decimal Amount)>();
+            if (!affects)
+            {
+                foreach (var g in rows.Where(r => r.CustomsValue != 0).GroupBy(r => r.CustomsGroup ?? ""))
+                {
+                    var account = dutyGroups.GetValueOrDefault(g.Key)?.CustomsExpenseAccount ?? gl.PurchaseExpense;
+                    if (string.IsNullOrWhiteSpace(account))
+                        throw new InvalidOperationException($"Customs don't affect inventory, but duty group '{g.Key}' has no customs expense account and Purchase Expense is not set in GL Account Determination (KGLD).");
+                    expenses.Add((account!, g.Sum(r => r.CustomsValue)));
+                }
+                foreach (var r in rows) r.ExpensedValue += r.CustomsValue;
+            }
 
             var credits = lc.CostLines.Select(c => (_journalService.AllocationAccountOf(c.CostType, gl), c.Amount)).ToList();
+            credits.AddRange(CustomsCredits(rows, dutyGroups, gl));
             var broker = await _db.Set<BPEntity>().FirstAsync(x => x.Id == lc.VendorId);
-            var je = _journalService.CreateJournalEntry(lc, broker, new LandedCostPosting(inventoryParts, expensed, credits));
+            var je = _journalService.CreateJournalEntry(lc, broker, new LandedCostPosting(inventoryParts, expensed, credits, expenses));
 
             _db.RemoveRange(lc.Items);
             lc.Items = rows;
             lc.Status    = "O";
-            lc.Total     = totalCost;
+            lc.CustomsTotal = totalCustoms;
+            lc.Total     = totalCost + totalCustoms;
             lc.UpdatedAt = DateTime.UtcNow;
             foreach (var b in lc.BaseDocs) { b.GoodsReceiptPO.LandedCostClosed = true; b.GoodsReceiptPO.UpdatedAt = DateTime.UtcNow; }
 
             await _db.SaveChangesAsync();
             lc.JournalEntryId = je.Id;
 
-            var invoice = await BillBrokerAsync(lc, broker, billItem, totalCost);
+            var invoice = await BillBrokerAsync(lc, broker, billItem, totalCost, totalCustoms);
             lc.ApInvoiceId = invoice.Id;
             await _db.SaveChangesAsync();
 
@@ -371,7 +401,7 @@ public class LandingCostController : ControllerBase
     // The broker's bill: an Open A/P Invoice, one service line per cost line, each pointing back at the
     // landed cost (BaseType "LandedCost"). Its journal entry debits each cost type's allocation account
     // (the one the landed cost credited) against Accounts Payable, and it moves no stock.
-    private async Task<APInvoice.APInvoice> BillBrokerAsync(LandedCost lc, BPEntity broker, ItemsMaster billItem, decimal totalCost)
+    private async Task<APInvoice.APInvoice> BillBrokerAsync(LandedCost lc, BPEntity broker, ItemsMaster billItem, decimal totalCost, decimal totalCustoms)
     {
         var date = lc.PostingDate ?? lc.DocDate ?? DateTime.UtcNow;
         var refs = new[]
@@ -389,7 +419,7 @@ public class LandingCostController : ControllerBase
             DueDate     = lc.DueDate ?? date,
             Status      = "O",
             Type        = "Service",
-            Total       = totalCost,
+            Total       = totalCost + totalCustoms,
             Remarks     = Clip(string.Join(" · ", new[] { $"Landed Cost {lc.DocNum}" }.Concat(refs!)), 500),
             CreatedAt   = DateTime.UtcNow,
         };
@@ -407,6 +437,25 @@ public class LandingCostController : ControllerBase
                 BaseType    = APInvoiceJournalService.LandedCostBaseType,
                 DocCurrency = "USD",
                 FreeText    = Clip($"{cost.CostType} for Landed Cost {lc.DocNum}" + (string.IsNullOrWhiteSpace(cost.Remarks) ? "" : $": {cost.Remarks}"), 254),
+                CreatedAt   = DateTime.UtcNow,
+            });
+        }
+
+        if (totalCustoms != 0)
+        {
+            var releases = lc.Items.Select(i => i.ReleaseNo).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
+            invoice.Items.Add(new APInvoiceLine
+            {
+                ItemId      = billItem.Id,
+                ItemCode    = billItem.ItemCode,
+                ItemName    = billItem.ItemName,
+                Quantity    = 1,
+                Price       = totalCustoms,
+                Total       = totalCustoms,
+                BaseEntry   = lc.Id,
+                BaseType    = APInvoiceJournalService.LandedCostBaseType,
+                DocCurrency = "USD",
+                FreeText    = Clip($"Customs for Landed Cost {lc.DocNum}" + (releases.Count > 0 ? $" (release {string.Join(", ", releases)})" : ""), 254),
                 CreatedAt   = DateTime.UtcNow,
             });
         }
@@ -494,6 +543,36 @@ public class LandingCostController : ControllerBase
         lc.BillOfLadingNo = Trim(dto.BillOfLadingNo, 100);
         lc.TransportType  = Trim(dto.TransportType, 50);
         lc.JournalRemarks = Trim(dto.JournalRemarks, 254);
+        lc.ActualCustoms  = dto.ActualCustoms is decimal a ? Math.Round(a, 2) : null;
+        lc.CustomsAffectsInventory = dto.CustomsAffectsInventory;
+    }
+
+    private record CustomsSettings(decimal? ActualCustoms, bool AffectsInventory, Dictionary<int, LandedCostItemOverride> Overrides);
+
+    private static CustomsSettings CustomsOf(LandedCost lc, IEnumerable<LandedCostItemOverride>? overrides) =>
+        new(lc.ActualCustoms, lc.CustomsAffectsInventory,
+            (overrides ?? Enumerable.Empty<LandedCostItemOverride>()).GroupBy(o => o.GoodsReceiptPOLineId).ToDictionary(g => g.Key, g => g.Last()));
+
+    // Duty groups by code (upper case) — an item's Duty Group field holds the code; its name is accepted too.
+    private async Task<Dictionary<string, DutyGroupEntity>> DutyGroupsAsync()
+    {
+        var all = await _db.Set<DutyGroupEntity>().ToListAsync();
+        var map = new Dictionary<string, DutyGroupEntity>(StringComparer.OrdinalIgnoreCase);
+        foreach (var g in all) map[g.Code] = g;
+        foreach (var g in all) map.TryAdd(g.Name, g);
+        return map;
+    }
+
+    // Cr each duty group's customs allocation account (default Inventory Offset / GR/IR) for its customs.
+    private static IEnumerable<(string, decimal)> CustomsCredits(IEnumerable<LandedCostItem> rows, Dictionary<string, DutyGroupEntity> groups, GLAccountDetermination gl)
+    {
+        foreach (var g in rows.Where(r => r.CustomsValue != 0).GroupBy(r => r.CustomsGroup ?? ""))
+        {
+            var account = groups.GetValueOrDefault(g.Key)?.CustomsAllocationAccount ?? gl.InventoryOffset;
+            if (string.IsNullOrWhiteSpace(account))
+                throw new InvalidOperationException($"Duty group '{g.Key}' has no customs allocation account and Inventory Offset (GR/IR clearing) is not set in GL Account Determination (KGLD).");
+            yield return (account!, g.Sum(r => r.CustomsValue));
+        }
     }
 
     private static string? Trim(string? s, int max)
@@ -514,6 +593,7 @@ public class LandingCostController : ControllerBase
             AllocationBy = LandedCostAllocation.Canonical(c.AllocationBy)
                            ?? (types.TryGetValue(c.CostType, out var t) ? t.AllocationBy : LandedCostAllocation.CashValue),
             Amount       = c.Amount,
+            IncludeForCustoms = c.IncludeForCustoms,
             Remarks      = Trim(c.Remarks, 500),
             CreatedAt    = DateTime.UtcNow,
         }).ToList();
@@ -521,8 +601,10 @@ public class LandingCostController : ControllerBase
 
     // The Items rows: every stock line of the receipts, with its share of the costs.
     private async Task<(List<LandedCostItem> Rows, List<string> Problems)> BuildItemsAsync(
-        List<int> receiptIds, List<LandedCostLine> costs, HashSet<int> excludedLineIds)
+        List<int> receiptIds, List<LandedCostLine> costs, HashSet<int> excludedLineIds, CustomsSettings customs)
     {
+        var dutyGroups = await DutyGroupsAsync();
+        var unknownGroups = new List<string>();
         var receipts = await _db.Set<GoodsReceiptPOEntity>()
             .Include(g => g.Lines).ThenInclude(l => l.Item)
             .Where(g => receiptIds.Contains(g.Id))
@@ -538,8 +620,16 @@ public class LandingCostController : ControllerBase
         {
             if (l.Item == null || !PurchaseLineAccounts.IsStocked(l.Item) || l.Quantity <= 0) continue;
             var value = Math.Max(0m, PurchaseLineCost.LineValue(l.Quantity, l.Price, l.Total));
+            var ov = customs.Overrides.GetValueOrDefault(l.Id);
+            var groupKey = string.IsNullOrWhiteSpace(l.Item.DutyGroup) ? null : l.Item.DutyGroup.Trim();
+            var group = groupKey != null ? dutyGroups.GetValueOrDefault(groupKey) : null;
+            if (groupKey != null && group == null && ov?.CustomsRate == null) unknownGroups.Add($"{l.Item.ItemCode} ({groupKey})");
             rows.Add(new LandedCostItem
             {
+                CustomsGroup = group?.Code ?? groupKey,
+                CustomsRate = ov?.CustomsRate ?? group?.DutyRate ?? 0m,
+                CustomsRateSet = ov?.CustomsRate != null,
+                ReleaseNo = string.IsNullOrWhiteSpace(ov?.ReleaseNo) ? null : ov!.ReleaseNo!.Trim()[..Math.Min(50, ov.ReleaseNo.Trim().Length)],
                 GoodsReceiptPOId = g.Id, GoodsReceiptPOLineId = l.Id, ItemId = l.ItemId,
                 ItemCode = l.ItemCode ?? l.Item.ItemCode, ItemName = l.ItemName ?? l.Item.ItemName, WhsCode = whs,
                 Quantity = l.Quantity, BasePrice = Math.Round(value / l.Quantity, 6), BaseValue = value,
@@ -555,8 +645,23 @@ public class LandingCostController : ControllerBase
             return (rows, problems);
         }
 
+        // Customs first: "cash value after customs" allocation needs each row's customs.
+        var duty = CustomsCalculator.Calculate(
+            rows.Select(r => new CustomsRow(r.Quantity, r.BaseValue, r.CustomsRate)).ToList(),
+            costs.Where(c => c.IncludeForCustoms).Sum(c => c.Amount),
+            customs.ActualCustoms);
+        for (var i = 0; i < rows.Count; i++)
+        {
+            rows[i].FobAndIncluded   = duty[i].FobAndIncluded;
+            rows[i].ProjectedCustoms = duty[i].Projected;
+            rows[i].CustomsValue     = duty[i].Value;
+        }
+        if (customs.ActualCustoms is decimal actual && actual < 0) problems.Add("Actual customs can't be negative.");
+        if (unknownGroups.Count > 0 && (rows.Sum(r => r.ProjectedCustoms) > 0 || (customs.ActualCustoms ?? 0) > 0))
+            problems.Add($"Duty group not set up for {string.Join(", ", unknownGroups.Distinct())}: add it under Duty Groups, or type a customs rate on the row.");
+
         var (results, allocProblems) = LandedCostAllocator.Allocate(
-            rows.Select(r => new AllocationRow(r.Quantity, r.BaseValue, r.Weight, r.Volume, r.Allocate)).ToList(),
+            rows.Select(r => new AllocationRow(r.Quantity, r.BaseValue, r.Weight, r.Volume, r.Allocate, r.CustomsValue)).ToList(),
             costs.Select(c => new AllocationCost(c.CostType, c.Amount, c.AllocationBy)).ToList());
         problems.AddRange(allocProblems);
 
@@ -564,10 +669,11 @@ public class LandingCostController : ControllerBase
         {
             rows[i].AllocatedCost = results[i].AllocatedCost;
             rows[i].Expenditure   = results[i].Expenditure;
-            rows[i].WhsPrice      = rows[i].BasePrice + results[i].Expenditure;
+            var customsPerUnit    = customs.AffectsInventory && rows[i].Quantity > 0 ? Math.Round(rows[i].CustomsValue / rows[i].Quantity, 6) : 0m;
+            rows[i].WhsPrice      = rows[i].BasePrice + results[i].Expenditure + customsPerUnit;
         }
 
-        var notAverage = rows.Where(r => r.Allocate && Valuation.Of(receipts.SelectMany(g => g.Lines).First(l => l.Id == r.GoodsReceiptPOLineId).Item.ValuationMethod) != Valuation.MovingAverage)
+        var notAverage = rows.Where(r => (r.Allocate || (customs.AffectsInventory && r.CustomsValue != 0)) && Valuation.Of(receipts.SelectMany(g => g.Lines).First(l => l.Id == r.GoodsReceiptPOLineId).Item.ValuationMethod) != Valuation.MovingAverage)
                              .Select(r => r.ItemCode).Distinct().ToList();
         if (notAverage.Count > 0)
             problems.Add($"Landed costs can only be applied to moving-average items; {string.Join(", ", notAverage)} {(notAverage.Count == 1 ? "uses" : "use")} standard or FIFO costing. Switch Expenditure off for {(notAverage.Count == 1 ? "it" : "them")}.");
@@ -602,11 +708,19 @@ public class LandingCostController : ControllerBase
             Weight = i.Weight, Volume = i.Volume, Allocate = i.Allocate, AllocatedCost = i.AllocatedCost,
             Expenditure = i.Expenditure, WhsPrice = i.WhsPrice, Total = Math.Round(i.WhsPrice * i.Quantity, 2),
             InventoryValue = i.InventoryValue, ExpensedValue = i.ExpensedValue, NewItemCost = i.NewItemCost,
+            CustomsGroup = i.CustomsGroup, CustomsRate = i.CustomsRate, CustomsRateSet = i.CustomsRateSet,
+            FobAndIncluded = i.FobAndIncluded, ProjectedCustoms = i.ProjectedCustoms, CustomsValue = i.CustomsValue,
+            ReleaseNo = i.ReleaseNo, TotalCosts = i.AllocatedCost + i.CustomsValue,
         }).ToList();
 
         resp.GoodsValue      = items.Sum(i => i.BaseValue);
         resp.TotalFreight    = items.Sum(i => i.AllocatedCost);
         resp.AmountToBalance = lc.CostLines.Sum(c => c.Amount) - resp.TotalFreight;
+        resp.ActualCustoms           = lc.ActualCustoms;
+        resp.CustomsAffectsInventory = lc.CustomsAffectsInventory;
+        resp.ProjectedCustoms        = items.Sum(i => i.ProjectedCustoms);
+        resp.CustomsTotal            = items.Sum(i => i.CustomsValue);
+        resp.TotalCosts              = resp.TotalFreight + resp.CustomsTotal;
         foreach (var c in resp.CostLines) c.Factor = LandedCostAllocator.Factor(c.Amount, resp.GoodsValue);
 
         resp.Problems = problems.ToList();
@@ -626,7 +740,7 @@ public class LandingCostController : ControllerBase
     {
         Id = lc.Id, DocNum = lc.DocNum, PostingDate = lc.PostingDate, DocDate = lc.DocDate, DueDate = lc.DueDate,
         Status = lc.Status, VendorId = lc.VendorId, VendorName = lc.Vendor?.CardName, VendorCode = lc.Vendor?.Code,
-        Total = lc.Total, Remarks = lc.Remarks, Reference = lc.Reference, FileNo = lc.FileNo,
+        Total = lc.Total, Remarks = lc.Remarks, ActualCustoms = lc.ActualCustoms, CustomsAffectsInventory = lc.CustomsAffectsInventory, Reference = lc.Reference, FileNo = lc.FileNo,
         BillOfLadingNo = lc.BillOfLadingNo, TransportType = lc.TransportType,
         JournalRemarks = lc.JournalRemarks ?? (lc.DocNum.Length > 0 ? LandedCostJournalService.DefaultJournalRemarks(lc.DocNum) : null),
         JournalEntryId = lc.JournalEntryId, ApInvoiceId = lc.ApInvoiceId,
@@ -639,6 +753,7 @@ public class LandingCostController : ControllerBase
         CostLines = lc.CostLines.OrderBy(c => c.Id).Select(c => new LandedCostLineResponse
         {
             Id = c.Id, CostType = c.CostType, AllocationBy = c.AllocationBy, Amount = c.Amount, Remarks = c.Remarks,
+            IncludeForCustoms = c.IncludeForCustoms,
         }).ToList(),
     };
 
@@ -679,7 +794,10 @@ public class LandingCostController : ControllerBase
         if (closed.Count > 0)
             return $"{string.Join(", ", closed)} {(closed.Count == 1 ? "is" : "are")} closed for landed costs. Open {(closed.Count == 1 ? "it" : "them")} for landed costs first if these costs are extra.";
 
-        if (dto.CostLines == null || !dto.CostLines.Any()) return "At least one cost line is required.";
+        dto.CostLines ??= new();
+        if (dto.ActualCustoms < 0) return "Actual customs can't be negative.";
+        foreach (var o in dto.ItemOverrides ?? new())
+            if (o.CustomsRate is decimal r && (r < 0 || r > 1000)) return "A row's customs rate must be between 0 and 1000 %.";
 
         var names = dto.CostLines.Select(c => c.CostType).Distinct().ToList();
         var types = await _db.Set<CostTypeEntity>().Where(t => names.Contains(t.Name)).ToListAsync();

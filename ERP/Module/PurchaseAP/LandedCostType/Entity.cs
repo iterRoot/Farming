@@ -25,17 +25,22 @@ public class LandedCostType : AuditableEntity
 /// <summary>The ways a landed cost can be split over the receipt lines.</summary>
 public static class LandedCostAllocation
 {
-    public const string CashValue = "CashValue";
+    public const string CashValue = "CashValue";               // SAP "Cash Value Before Customs"
+    public const string CashValueAfterCustoms = "CashValueAfterCustoms";
     public const string Quantity  = "Quantity";
     public const string Weight    = "Weight";
     public const string Volume    = "Volume";
     public const string Equal     = "Equal";
 
-    public static readonly string[] All = { CashValue, Quantity, Weight, Volume, Equal };
+    public static readonly string[] All = { CashValue, CashValueAfterCustoms, Quantity, Weight, Volume, Equal };
 
     /// <summary>The canonical spelling of a method, or null when it isn't one.</summary>
-    public static string? Canonical(string? value) =>
-        All.FirstOrDefault(a => string.Equals(a, (value ?? "").Replace(" ", ""), StringComparison.OrdinalIgnoreCase));
+    public static string? Canonical(string? value)
+    {
+        var v = (value ?? "").Replace(" ", "");
+        if (string.Equals(v, "CashValueBeforeCustoms", StringComparison.OrdinalIgnoreCase)) return CashValue;
+        return All.FirstOrDefault(a => string.Equals(a, v, StringComparison.OrdinalIgnoreCase));
+    }
 }
 
 public class LandedCostTypeConfig : IEntityTypeConfiguration<LandedCostType>
@@ -46,7 +51,7 @@ public class LandedCostTypeConfig : IEntityTypeConfiguration<LandedCostType>
         b.HasKey(x => x.Id);
         b.Property(x => x.Code).HasMaxLength(20);
         b.Property(x => x.Name).HasMaxLength(100).IsRequired();
-        b.Property(x => x.AllocationBy).HasMaxLength(20).IsRequired().HasDefaultValue(LandedCostAllocation.CashValue);
+        b.Property(x => x.AllocationBy).HasMaxLength(30).IsRequired().HasDefaultValue(LandedCostAllocation.CashValue);
         b.Property(x => x.AllocationAccount).HasMaxLength(50);
         b.Property(x => x.Remarks).HasMaxLength(300);
         b.HasIndex(x => x.Name).IsUnique();

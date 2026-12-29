@@ -7,11 +7,13 @@ namespace KamnttraApi.Modules.PurchaseAP.LandingCost;
 /// <summary>What a posted landed cost puts on the books, worked out by the controller.</summary>
 /// <param name="Inventory">Per item: the part of its allocated cost that went to stock still on hand.</param>
 /// <param name="Expensed">The part for units already sold, which goes to Price Difference.</param>
-/// <param name="Credits">Per allocation account: the cost lines it clears.</param>
+/// <param name="Credits">Per allocation account: the cost lines and customs it clears.</param>
+/// <param name="Expenses">Customs that don't affect inventory, per customs expense account.</param>
 public record LandedCostPosting(
     IReadOnlyList<(string ItemCode, decimal Amount)> Inventory,
     decimal Expensed,
-    IReadOnlyList<(string Account, decimal Amount)> Credits);
+    IReadOnlyList<(string Account, decimal Amount)> Credits,
+    IReadOnlyList<(string Account, decimal Amount)>? Expenses = null);
 
 public interface ILandedCostJournalService
 {
@@ -23,6 +25,7 @@ public interface ILandedCostJournalService
 
 // Dr Inventory (per item-group override) for the cost of stock still on hand,
 // Dr Price Difference for the share of units already sold,
+// Dr each duty group's customs expense account when customs don't affect inventory,
 // Cr each cost type's allocation account (default Inventory Offset / GR/IR) — cleared again by the
 // broker's A/P service invoice, which debits the same account against Accounts Payable.
 public class LandedCostJournalService : ILandedCostJournalService
@@ -118,6 +121,10 @@ public class LandedCostJournalService : ILandedCostJournalService
                     "but neither Price Difference nor Cost of Goods Sold is set in GL Account Determination (KGLD).");
             Add(code!, "Price Difference", posting.Expensed, 0, $"Landed cost on units already sold — {landedCost.DocNum}");
         }
+
+        // Dr each customs expense account — customs on a landed cost whose customs don't affect inventory.
+        foreach (var (account, amount) in (posting.Expenses ?? Array.Empty<(string, decimal)>()).GroupBy(e => e.Item1).Select(g => (g.Key, g.Sum(x => x.Item2))))
+            Add(account, "Customs Expense", amount, 0, $"Customs — {landedCost.DocNum}");
 
         // Cr each allocation account — the broker's A/P invoice clears it.
         foreach (var (account, amount) in posting.Credits.GroupBy(c => c.Account).Select(g => (g.Key, g.Sum(x => x.Amount))))
