@@ -58,9 +58,6 @@ public class LandedCostJournalService : ILandedCostJournalService
                      "GL Account Determination (KGLD) not configured. " +
                      "Go to Administration → GL Account Determination and add InventoryAccount and InventoryOffset.");
 
-        var totalCredit = posting.Credits.Sum(c => c.Amount);
-        if (totalCredit <= 0)
-            throw new InvalidOperationException($"Cannot post Landed Cost {landedCost.DocNum}: total is {totalCredit}.");
 
         var postingDate = landedCost.PostingDate ?? landedCost.DocDate ?? DateTime.UtcNow;
         var memo = string.IsNullOrWhiteSpace(landedCost.JournalRemarks)
@@ -91,6 +88,10 @@ public class LandedCostJournalService : ILandedCostJournalService
         void Add(string account, string name, decimal debit, decimal credit, string lineMemo, bool broker_ = false)
         {
             if (debit == 0 && credit == 0) return;
+            // A correction that lowers a cost posts it on the other side.
+            if (debit < 0)  { credit += -debit; debit = 0; }
+            if (credit < 0) { debit += -credit; credit = 0; }
+            if (debit != 0 && credit != 0) { var net = debit - credit; debit = Math.Max(net, 0); credit = Math.Max(-net, 0); }
             je.Lines.Add(new JournalEntryLine
             {
                 LineNum = lineNum++, AccountCode = account, AccountName = name,
@@ -101,14 +102,16 @@ public class LandedCostJournalService : ILandedCostJournalService
         }
 
         // Dr Inventory — the cost of goods still on hand, split by item group like a goods receipt.
-        var inventoryTotal = posting.Inventory.Sum(i => i.Amount);
-        if (inventoryTotal != 0)
+        // Increases and decreases (a correction) are split separately so each item group gets its own.
+        if (posting.Inventory.Any(i => i.Amount != 0) && string.IsNullOrWhiteSpace(gl.InventoryAccount))
+            throw new InvalidOperationException("Inventory account not set in GL Account Determination (KGLD).");
+        foreach (var sign in new[] { 1m, -1m })
         {
-            if (string.IsNullOrWhiteSpace(gl.InventoryAccount))
-                throw new InvalidOperationException("Inventory account not set in GL Account Determination (KGLD).");
-            foreach (var (account, amount) in _resolver.SplitByItemGroup("InventoryAccount", gl.InventoryAccount, inventoryTotal,
-                         posting.Inventory.Select(i => ((string?)i.ItemCode, i.Amount))))
-                Add(account, "Inventory", amount, 0, $"Landed cost allocated — {landedCost.DocNum}");
+            var part = posting.Inventory.Where(i => i.Amount * sign > 0).ToList();
+            if (part.Count == 0) continue;
+            foreach (var (account, amount) in _resolver.SplitByItemGroup("InventoryAccount", gl.InventoryAccount, part.Sum(i => i.Amount * sign),
+                         part.Select(i => ((string?)i.ItemCode, i.Amount * sign))))
+                Add(account, "Inventory", amount * sign, 0, $"Landed cost allocated — {landedCost.DocNum}");
         }
 
         // Dr Price Difference — the share of units already sold: they left stock at the old cost.
@@ -130,6 +133,8 @@ public class LandedCostJournalService : ILandedCostJournalService
         foreach (var (account, amount) in posting.Credits.GroupBy(c => c.Account).Select(g => (g.Key, g.Sum(x => x.Amount))))
             Add(account, "Landed Costs Allocation", 0, amount, $"Landed cost clearing — {landedCost.DocNum}", broker_: true);
 
+        if (je.Lines.Count == 0)
+            throw new InvalidOperationException($"Landed Cost {landedCost.DocNum} has nothing to post.");
         var totalDr = je.Lines.Sum(l => l.Debit);
         var totalCr = je.Lines.Sum(l => l.Credit);
         if (Math.Abs(totalDr - totalCr) > 0.01m)

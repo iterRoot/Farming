@@ -42,6 +42,23 @@ public class LandedCostResponse
     public decimal   CustomsTotal            { get; set; }   // customs charged: sum of the rows' customs value
     public decimal   TotalCosts              { get; set; }   // TotalFreight + CustomsTotal (what the broker bills)
     public List<string> Problems      { get; set; } = new();   // what would stop it posting
+    // Currency
+    public string    Currency        { get; set; } = "USD";
+    public decimal   ExchangeRate    { get; set; } = 1m;
+    public decimal?  ActualCustomsFC { get; set; }
+    public decimal   TotalFC         { get; set; }   // cost lines + actual customs, in Currency
+    // Correction of an earlier landed cost
+    public int?      BaseLandedCostId     { get; set; }
+    public string?   BaseLandedCostDocNum { get; set; }
+    public decimal?  BaseTotal            { get; set; }   // the earlier landed cost's total
+    public decimal?  Difference           { get; set; }   // Total − BaseTotal: what posting this posts
+    public int?      CorrectedById        { get; set; }   // a later landed cost based on this one
+    public string?   CorrectedByDocNum    { get; set; }
+    public int?      ApCreditNoteId       { get; set; }
+    public string?   ApCreditNoteDocNum   { get; set; }
+    // Price list
+    public int?      PriceListId          { get; set; }
+    public string?   PriceListName        { get; set; }
 
     public List<LandedCostBaseDocResponse>    BaseDocs    { get; set; } = new();
     public List<LandedCostLineResponse>       CostLines   { get; set; } = new();
@@ -64,7 +81,9 @@ public class LandedCostLineResponse
     public int     Id           { get; set; }
     public string  CostType     { get; set; } = null!;
     public string  AllocationBy { get; set; } = null!;
-    public decimal Amount       { get; set; }
+    public decimal Amount       { get; set; }   // local currency
+    public decimal AmountFC     { get; set; }   // as entered, in the document currency
+    public decimal BaseAmount   { get; set; }   // on the earlier landed cost (corrections only)
     public decimal Factor       { get; set; }   // % of the receipts' net value
     public bool    IncludeForCustoms { get; set; }
     public string? Remarks      { get; set; }
@@ -98,6 +117,7 @@ public class LandedCostItemResponse
     public decimal CustomsValue         { get; set; }
     public string? ReleaseNo            { get; set; }
     public decimal TotalCosts           { get; set; }   // AllocatedCost + CustomsValue
+    public decimal BaseTotalCosts       { get; set; }   // the same row on the earlier landed cost (corrections only)
     public decimal InventoryValue       { get; set; }
     public decimal ExpensedValue        { get; set; }
     public decimal NewItemCost          { get; set; }
@@ -153,6 +173,13 @@ public class LandedCostRequest
     public decimal?              ActualCustoms           { get; set; }   // the customs bill; null → projected
     public bool                  CustomsAffectsInventory { get; set; } = true;
     public List<LandedCostItemOverride> ItemOverrides    { get; set; } = new();   // per-row customs rate / release no.
+    // Currency: cost line amounts and ActualCustoms are in Currency; 1 Currency = ExchangeRate USD.
+    public string?               Currency         { get; set; }
+    public decimal?              ExchangeRate     { get; set; }
+    /// <summary>A posted landed cost this one corrects: posting posts only the difference.</summary>
+    public int?                  BaseLandedCostId { get; set; }
+    /// <summary>Price list to update with each item's warehouse price when this posts.</summary>
+    public int?                  PriceListId      { get; set; }
 }
 
 /// <summary>Body of POST /LandingCost/{id}/Post.</summary>

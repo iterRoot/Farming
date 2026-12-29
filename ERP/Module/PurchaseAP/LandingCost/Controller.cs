@@ -7,6 +7,8 @@ using KamnttraApi.Modules.Inventory.ItemsMaster;
 using KamnttraApi.Modules.InventoryManagement.InventoryJournal;
 using KamnttraApi.Modules.PurchaseAP.APInvoice;
 using KamnttraApi.Modules.PurchaseAP.LandedCostType;
+using KamnttraApi.Modules.PurchaseAP.APCreditNote;
+using KamnttraApi.Modules.InventoryManagement.PriceLists;
 using AttachmentStorage = KamnttraApi.Modules.Administration.Attachment.AttachmentStorage;
 using BPEntity = KamnttraApi.Modules.BusinessPartners.BusinessPartnersMaster.BusinessPartnersMaster;
 using GoodsReceiptPOEntity = KamnttraApi.Modules.PurchaseAP.GoodsReceiptPO.GoodsReceiptPO;
@@ -37,10 +39,16 @@ public class LandingCostController : ControllerBase
     private readonly IDocumentNumberRangeRepository _docNums;
     private readonly IAPInvoiceJournalService       _invoiceJournal;
     private readonly AttachmentStorage              _storage;
+    private readonly IAPCreditNoteJournalService    _creditJournal;
+
+    /// <summary>The company's local currency: what landed costs allocate and post in.</summary>
+    public const string LocalCurrency = "USD";
 
     public LandingCostController(MyDbContext db, ILandedCostJournalService journalService,
-        IDocumentNumberRangeRepository docNums, IAPInvoiceJournalService invoiceJournal, AttachmentStorage storage)
+        IDocumentNumberRangeRepository docNums, IAPInvoiceJournalService invoiceJournal, AttachmentStorage storage,
+        IAPCreditNoteJournalService creditJournal)
     {
+        _creditJournal  = creditJournal;
         _db             = db;
         _journalService = journalService;
         _docNums        = docNums;
@@ -89,7 +97,7 @@ public class LandingCostController : ControllerBase
             .ToListAsync();
 
         var charged = await _db.Set<LandedCostBaseDoc>()
-            .Where(b => b.LandedCost.Status == "O")
+            .Where(b => b.LandedCost.Status != "D")
             .Select(b => new { b.GoodsReceiptPOId, b.LandedCost.DocNum })
             .ToListAsync();
 
@@ -130,7 +138,8 @@ public class LandingCostController : ControllerBase
 
         var lc = new LandedCost { DocNum = "", Status = "D" };
         Apply(lc, dto);
-        lc.CostLines = await CostLinesFrom(dto);
+        await InheritFromBase(lc);
+        lc.CostLines = await CostLinesFrom(dto, lc.ExchangeRate);
         var (items, problems) = await BuildItemsAsync(dto.GoodsReceiptPOIds.Distinct().ToList(), lc.CostLines.ToList(), dto.ExcludedReceiptLineIds.ToHashSet(), CustomsOf(lc, dto.ItemOverrides));
         lc.BaseDocs = dto.GoodsReceiptPOIds.Distinct().Select(gid => new LandedCostBaseDoc { GoodsReceiptPOId = gid }).ToList();
         if (dto.VendorId > 0) lc.Vendor = (await _db.Set<BPEntity>().FirstOrDefaultAsync(x => x.Id == dto.VendorId))!;
@@ -154,8 +163,9 @@ public class LandingCostController : ControllerBase
 
         var lc = new LandedCost { DocNum = docNum, Status = "D", CreatedAt = DateTime.UtcNow, InActive = false };
         Apply(lc, dto);
+        await InheritFromBase(lc);
         lc.BaseDocs  = dto.GoodsReceiptPOIds.Distinct().Select(gid => new LandedCostBaseDoc { GoodsReceiptPOId = gid }).ToList();
-        lc.CostLines = await CostLinesFrom(dto);
+        lc.CostLines = await CostLinesFrom(dto, lc.ExchangeRate);
         var (items, _) = await BuildItemsAsync(dto.GoodsReceiptPOIds.Distinct().ToList(), lc.CostLines.ToList(), dto.ExcludedReceiptLineIds.ToHashSet(), CustomsOf(lc, dto.ItemOverrides));
         lc.Items = items;
         lc.Total = lc.CostLines.Sum(c => c.Amount) + items.Sum(i => i.CustomsValue);
@@ -179,13 +189,14 @@ public class LandingCostController : ControllerBase
         if (error != null) return BadRequest(error);
 
         Apply(lc, dto);
+        await InheritFromBase(lc);
         lc.UpdatedAt = DateTime.UtcNow;
 
         _db.RemoveRange(lc.BaseDocs);
         _db.RemoveRange(lc.CostLines);
         _db.RemoveRange(lc.Items);
         lc.BaseDocs  = dto.GoodsReceiptPOIds.Distinct().Select(gid => new LandedCostBaseDoc { GoodsReceiptPOId = gid }).ToList();
-        lc.CostLines = await CostLinesFrom(dto);
+        lc.CostLines = await CostLinesFrom(dto, lc.ExchangeRate);
         var (items, _) = await BuildItemsAsync(dto.GoodsReceiptPOIds.Distinct().ToList(), lc.CostLines.ToList(), dto.ExcludedReceiptLineIds.ToHashSet(), CustomsOf(lc, dto.ItemOverrides));
         lc.Items = items;
         lc.Total = lc.CostLines.Sum(c => c.Amount) + items.Sum(i => i.CustomsValue);
@@ -232,7 +243,18 @@ public class LandingCostController : ControllerBase
 
         var totalCost = lc.CostLines.Sum(c => c.Amount);
 
-        var closed = lc.BaseDocs.Where(b => b.GoodsReceiptPO.LandedCostClosed).Select(b => b.GoodsReceiptPO.DocNum).ToList();
+        // A correction posts only the difference from the earlier landed cost's final amounts.
+        LandedCost? earlier = null;
+        if (lc.BaseLandedCostId is int baseId)
+        {
+            earlier = await Load(baseId);
+            if (earlier == null) return BadRequest("The landed cost this one corrects no longer exists.");
+            if (earlier.Status != "O") return BadRequest($"{earlier.DocNum} is not open: it was already corrected by a later landed cost.");
+        }
+        var baseRows  = earlier?.Items.ToDictionary(i => i.GoodsReceiptPOLineId) ?? new Dictionary<int, LandedCostItem>();
+        var baseCost  = earlier?.CostLines.Sum(c => c.Amount) ?? 0m;
+
+        var closed = earlier != null ? new List<string>() : lc.BaseDocs.Where(b => b.GoodsReceiptPO.LandedCostClosed).Select(b => b.GoodsReceiptPO.DocNum).ToList();
         if (closed.Count > 0)
             return BadRequest($"{string.Join(", ", closed)} {(closed.Count == 1 ? "is" : "are")} closed for landed costs: another landed cost already charged {(closed.Count == 1 ? "it" : "them")}. Open {(closed.Count == 1 ? "it" : "them")} for landed costs first if these costs are extra.");
 
@@ -247,10 +269,18 @@ public class LandingCostController : ControllerBase
         if (rows.Count == 0) return BadRequest("The selected Goods Receipt PO(s) have no stock lines to allocate against.");
 
         var totalCustoms = rows.Sum(r => r.CustomsValue);
-        if (totalCost + totalCustoms <= 0) return BadRequest("Add at least one cost line, or customs, greater than zero.");
+        var baseCustoms  = earlier?.Items.Sum(i => i.CustomsValue) ?? 0m;
+        if (earlier == null && totalCost + totalCustoms <= 0) return BadRequest("Add at least one cost line, or customs, greater than zero.");
         var affects = lc.CustomsAffectsInventory;
+        // The change on each row: everything for a new landed cost, the difference for a correction.
+        decimal CostChange(LandedCostItem r)    => r.AllocatedCost - (baseRows.TryGetValue(r.GoodsReceiptPOLineId, out var b) ? b.AllocatedCost : 0m);
+        decimal CustomsChange(LandedCostItem r) => r.CustomsValue  - (baseRows.TryGetValue(r.GoodsReceiptPOLineId, out var b) ? b.CustomsValue  : 0m);
         // What each row adds to item cost: its landed costs, plus its customs when customs affect inventory.
-        decimal Capitalized(LandedCostItem r) => r.AllocatedCost + (affects ? r.CustomsValue : 0m);
+        decimal Capitalized(LandedCostItem r) => CostChange(r) + (affects ? CustomsChange(r) : 0m);
+        if (earlier != null && rows.All(r => CostChange(r) == 0 && CustomsChange(r) == 0)
+            && lc.CostLines.GroupBy(c => c.CostType).All(g => g.Sum(c => c.Amount) == earlier.CostLines.Where(c => c.CostType == g.Key).Sum(c => c.Amount))
+            && earlier.CostLines.All(c => lc.CostLines.Any(x => x.CostType == c.CostType)))
+            return BadRequest($"Nothing changed from {earlier.DocNum}: change an amount before posting the correction.");
 
         var amountToBalance = totalCost - rows.Sum(r => r.AllocatedCost);
         if (amountToBalance != 0)
@@ -292,6 +322,8 @@ public class LandingCostController : ControllerBase
                 {
                     var oldCost = item.ItemCost;
                     var delta   = toStock / onHand;
+                    if (oldCost + delta < 0)
+                        throw new InvalidOperationException($"Lowering {item.ItemCode}'s cost by {-toStock:N2} would make it negative.");
                     item.ItemCost  = oldCost + delta;
                     item.UpdatedAt = DateTime.UtcNow;
 
@@ -343,18 +375,24 @@ public class LandingCostController : ControllerBase
             var expenses = new List<(string Account, decimal Amount)>();
             if (!affects)
             {
-                foreach (var g in rows.Where(r => r.CustomsValue != 0).GroupBy(r => r.CustomsGroup ?? ""))
+                foreach (var g in rows.Where(r => CustomsChange(r) != 0).GroupBy(r => r.CustomsGroup ?? ""))
                 {
                     var account = dutyGroups.GetValueOrDefault(g.Key)?.CustomsExpenseAccount ?? gl.PurchaseExpense;
                     if (string.IsNullOrWhiteSpace(account))
                         throw new InvalidOperationException($"Customs don't affect inventory, but duty group '{g.Key}' has no customs expense account and Purchase Expense is not set in GL Account Determination (KGLD).");
-                    expenses.Add((account!, g.Sum(r => r.CustomsValue)));
+                    expenses.Add((account!, g.Sum(r => CustomsChange(r))));
                 }
-                foreach (var r in rows) r.ExpensedValue += r.CustomsValue;
+                foreach (var r in rows) r.ExpensedValue += CustomsChange(r);
             }
 
+            // Cr each allocation account: the cost lines and customs (for a correction, their change).
             var credits = lc.CostLines.Select(c => (_journalService.AllocationAccountOf(c.CostType, gl), c.Amount)).ToList();
-            credits.AddRange(CustomsCredits(rows, dutyGroups, gl));
+            if (earlier != null)
+                credits.AddRange(earlier.CostLines.Select(c => (_journalService.AllocationAccountOf(c.CostType, gl), -c.Amount)));
+            credits.AddRange(CustomsCredits(rows.Select(r => (r.CustomsGroup, CustomsChange(r))), dutyGroups, gl));
+            // A correction whose changes cancel out bills the broker nothing: its allocation accounts stay as they are.
+            var billNet = (totalCost - baseCost) + (totalCustoms - baseCustoms);
+            if (earlier != null && billNet == 0) credits.Clear();
             var broker = await _db.Set<BPEntity>().FirstAsync(x => x.Id == lc.VendorId);
             var je = _journalService.CreateJournalEntry(lc, broker, new LandedCostPosting(inventoryParts, expensed, credits, expenses));
 
@@ -365,12 +403,29 @@ public class LandingCostController : ControllerBase
             lc.Total     = totalCost + totalCustoms;
             lc.UpdatedAt = DateTime.UtcNow;
             foreach (var b in lc.BaseDocs) { b.GoodsReceiptPO.LandedCostClosed = true; b.GoodsReceiptPO.UpdatedAt = DateTime.UtcNow; }
+            if (earlier != null) { earlier.Status = "C"; earlier.UpdatedAt = DateTime.UtcNow; }
+
+            var priced = await UpdatePriceListAsync(lc, rows);
 
             await _db.SaveChangesAsync();
             lc.JournalEntryId = je.Id;
 
-            var invoice = await BillBrokerAsync(lc, broker, billItem, totalCost, totalCustoms);
-            lc.ApInvoiceId = invoice.Id;
+            // The broker's bill: an A/P invoice for what it adds, or a credit memo when a correction lowers it.
+            string billText;
+            int? invoiceId = null; string? invoiceNo = null;
+            if (billNet > 0)
+            {
+                var invoice = await BillBrokerAsync(lc, broker, billItem, LandedCostBilling.Parts(_db, gl, lc.Id));
+                lc.ApInvoiceId = invoiceId = invoice.Id; invoiceNo = invoice.DocNum;
+                billText = $"billed to {broker.CardName} on {invoice.DocNum}";
+            }
+            else if (billNet < 0)
+            {
+                var memo = await CreditBrokerAsync(lc, broker, billItem, LandedCostBilling.Parts(_db, gl, lc.Id));
+                lc.ApCreditNoteId = memo.Id;
+                billText = $"credited to {broker.CardName} on {memo.DocNum}";
+            }
+            else billText = "nothing to bill: the changes cancel out";
             await _db.SaveChangesAsync();
 
             await tx.CommitAsync();
@@ -378,11 +433,14 @@ public class LandingCostController : ControllerBase
             var posted = await Load(lc.Id);
             return Ok(new
             {
-                message         = $"Landed cost posted (journal entry {je.JrnlNo}) and billed to {broker.CardName} on {invoice.DocNum}.",
+                message         = $"Landed cost posted (journal entry {je.JrnlNo}), {billText}" +
+                                  (earlier != null ? $"; {earlier.DocNum} is closed" : "") +
+                                  (priced != null ? $"; {priced} updated" : "") + ".",
                 journalEntryId  = je.Id,
                 journalEntryNo  = je.JrnlNo,
-                apInvoiceId     = invoice.Id,
-                apInvoiceDocNum = invoice.DocNum,
+                apInvoiceId     = invoiceId,
+                apInvoiceDocNum = invoiceNo,
+                apCreditNoteId  = lc.ApCreditNoteId,
                 document        = await Describe(posted!, posted!.Items.ToList(), Array.Empty<string>()),
             });
         }
@@ -398,19 +456,13 @@ public class LandingCostController : ControllerBase
         }
     }
 
-    // The broker's bill: an Open A/P Invoice, one service line per cost line, each pointing back at the
-    // landed cost (BaseType "LandedCost"). Its journal entry debits each cost type's allocation account
-    // (the one the landed cost credited) against Accounts Payable, and it moves no stock.
-    private async Task<APInvoice.APInvoice> BillBrokerAsync(LandedCost lc, BPEntity broker, ItemsMaster billItem, decimal totalCost, decimal totalCustoms)
+    // The broker's bill: an Open A/P Invoice, one service line per cost type and per duty group's customs,
+    // each pointing back at the landed cost (BaseType "LandedCost"). Its journal entry debits each allocation
+    // account (what the landed cost credited) against Accounts Payable, and it moves no stock. For a
+    // correction the lines are the changes (a decrease is a negative line).
+    private async Task<APInvoice.APInvoice> BillBrokerAsync(LandedCost lc, BPEntity broker, ItemsMaster billItem, List<LandedCostBilling.Part> parts)
     {
         var date = lc.PostingDate ?? lc.DocDate ?? DateTime.UtcNow;
-        var refs = new[]
-        {
-            string.IsNullOrWhiteSpace(lc.FileNo) ? null : $"File No. {lc.FileNo}",
-            string.IsNullOrWhiteSpace(lc.BillOfLadingNo) ? null : $"B/L {lc.BillOfLadingNo}",
-            string.IsNullOrWhiteSpace(lc.Reference) ? null : $"Ref. {lc.Reference}",
-            string.IsNullOrWhiteSpace(lc.Remarks) ? null : lc.Remarks,
-        }.Where(x => x != null);
         var invoice = new APInvoice.APInvoice
         {
             DocNum      = _docNums.GenerateNextNumber("ApInvoice").DocNo,
@@ -419,44 +471,18 @@ public class LandingCostController : ControllerBase
             DueDate     = lc.DueDate ?? date,
             Status      = "O",
             Type        = "Service",
-            Total       = totalCost + totalCustoms,
-            Remarks     = Clip(string.Join(" · ", new[] { $"Landed Cost {lc.DocNum}" }.Concat(refs!)), 500),
+            Total       = parts.Sum(p => p.Amount),
+            Remarks     = BillRemarks(lc),
             CreatedAt   = DateTime.UtcNow,
         };
-        foreach (var cost in lc.CostLines)
+        foreach (var (amount, text) in BillLines(lc, parts, 1m))
         {
             invoice.Items.Add(new APInvoiceLine
             {
-                ItemId      = billItem.Id,
-                ItemCode    = billItem.ItemCode,
-                ItemName    = billItem.ItemName,
-                Quantity    = 1,
-                Price       = cost.Amount,
-                Total       = cost.Amount,
-                BaseEntry   = lc.Id,
-                BaseType    = APInvoiceJournalService.LandedCostBaseType,
-                DocCurrency = "USD",
-                FreeText    = Clip($"{cost.CostType} for Landed Cost {lc.DocNum}" + (string.IsNullOrWhiteSpace(cost.Remarks) ? "" : $": {cost.Remarks}"), 254),
-                CreatedAt   = DateTime.UtcNow,
-            });
-        }
-
-        if (totalCustoms != 0)
-        {
-            var releases = lc.Items.Select(i => i.ReleaseNo).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
-            invoice.Items.Add(new APInvoiceLine
-            {
-                ItemId      = billItem.Id,
-                ItemCode    = billItem.ItemCode,
-                ItemName    = billItem.ItemName,
-                Quantity    = 1,
-                Price       = totalCustoms,
-                Total       = totalCustoms,
-                BaseEntry   = lc.Id,
-                BaseType    = APInvoiceJournalService.LandedCostBaseType,
-                DocCurrency = "USD",
-                FreeText    = Clip($"Customs for Landed Cost {lc.DocNum}" + (releases.Count > 0 ? $" (release {string.Join(", ", releases)})" : ""), 254),
-                CreatedAt   = DateTime.UtcNow,
+                ItemId = billItem.Id, ItemCode = billItem.ItemCode, ItemName = billItem.ItemName,
+                Quantity = 1, Price = amount, Total = amount,
+                BaseEntry = lc.Id, BaseType = APInvoiceJournalService.LandedCostBaseType, DocCurrency = LocalCurrency,
+                FreeText = Clip(text, 254), CreatedAt = DateTime.UtcNow,
             });
         }
 
@@ -467,6 +493,108 @@ public class LandingCostController : ControllerBase
         je.BaseDocEntry = invoice.Id;
         await _db.SaveChangesAsync();
         return invoice;
+    }
+
+    // A correction that lowers the costs: an A/P Credit Memo to the broker, one line per change (a
+    // decrease is a positive line). Its journal entry debits Accounts Payable and credits each allocation account.
+    private async Task<APCreditNote.APCreditNote> CreditBrokerAsync(LandedCost lc, BPEntity broker, ItemsMaster billItem, List<LandedCostBilling.Part> parts)
+    {
+        var date = lc.PostingDate ?? lc.DocDate ?? DateTime.UtcNow;
+        var memo = new APCreditNote.APCreditNote
+        {
+            DocNum      = _docNums.GenerateNextNumber("ApCreditNote").DocNo,
+            VendorId    = broker.Id,
+            PostingDate = date,
+            DueDate     = lc.DueDate ?? date,
+            Status      = "O",
+            Type        = "Service",
+            Total       = -parts.Sum(p => p.Amount),
+            Remarks     = BillRemarks(lc),
+            CreatedAt   = DateTime.UtcNow,
+        };
+        foreach (var (amount, text) in BillLines(lc, parts, -1m))
+        {
+            memo.Items.Add(new APCreditNoteLine
+            {
+                ItemId = billItem.Id, ItemCode = billItem.ItemCode, ItemName = billItem.ItemName,
+                Quantity = 1, Price = amount, Total = amount,
+                BaseEntry = lc.Id, BaseType = APInvoiceJournalService.LandedCostBaseType, DocCurrency = LocalCurrency,
+                FreeText = Clip(text, 254), CreatedAt = DateTime.UtcNow,
+            });
+        }
+
+        _db.Set<APCreditNote.APCreditNote>().Add(memo);
+        await _db.SaveChangesAsync();
+
+        var je = _creditJournal.CreateJournalEntry(memo, broker, new Dictionary<APCreditNoteLine, decimal>());
+        je.BaseDocEntry = memo.Id;
+        await _db.SaveChangesAsync();
+        return memo;
+    }
+
+    private string BillRemarks(LandedCost lc)
+    {
+        var refs = new[]
+        {
+            lc.BaseLandedCostId is int b ? $"corrects {_db.Set<LandedCost>().Where(x => x.Id == b).Select(x => x.DocNum).FirstOrDefault()}" : null,
+            string.IsNullOrWhiteSpace(lc.FileNo) ? null : $"File No. {lc.FileNo}",
+            string.IsNullOrWhiteSpace(lc.BillOfLadingNo) ? null : $"B/L {lc.BillOfLadingNo}",
+            string.IsNullOrWhiteSpace(lc.Reference) ? null : $"Ref. {lc.Reference}",
+            lc.Currency != LocalCurrency ? $"{lc.Currency} @ {lc.ExchangeRate:0.######}" : null,
+            string.IsNullOrWhiteSpace(lc.Remarks) ? null : lc.Remarks,
+        }.Where(x => x != null);
+        return Clip(string.Join(" · ", new[] { $"Landed Cost {lc.DocNum}" }.Concat(refs!)), 500);
+    }
+
+    // The bill's lines (positive amounts; sign = 1 for an invoice, −1 for a credit memo): one per part, or —
+    // when a correction both raises and lowers costs — one line for the net, naming each change. The journal
+    // entry still posts each part to its own allocation account.
+    private static List<(decimal Amount, string Text)> BillLines(LandedCost lc, List<LandedCostBilling.Part> parts, decimal sign)
+    {
+        if (parts.All(p => p.Amount * sign > 0))
+            return parts.Select(p => (p.Amount * sign, BillLineText(lc, p))).ToList();
+        var changes = string.Join(", ", parts.Select(p => $"{(p.Kind == "Customs" ? "Customs" + (p.Label.Length > 0 ? $" {p.Label}" : "") : p.Label)} {(p.Amount > 0 ? "+" : "−")}{Math.Abs(p.Amount):N2}"));
+        return new() { (parts.Sum(p => p.Amount) * sign, $"Landed cost difference for {lc.DocNum}: {changes}") };
+    }
+
+    private static string BillLineText(LandedCost lc, LandedCostBilling.Part part)
+    {
+        var change = lc.BaseLandedCostId != null ? (part.Amount > 0 ? " increase" : " decrease") : "";
+        if (part.Kind == "Customs")
+        {
+            var releases = lc.Items.Where(i => (i.CustomsGroup ?? "") == part.Label).Select(i => i.ReleaseNo)
+                .Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
+            return $"Customs{(part.Label.Length > 0 ? $" ({part.Label})" : "")}{change} for Landed Cost {lc.DocNum}"
+                   + (releases.Count > 0 ? $" (release {string.Join(", ", releases)})" : "");
+        }
+        var fc = lc.Currency != LocalCurrency
+            ? lc.CostLines.Where(c => c.CostType == part.Label).Sum(c => c.AmountFC) : 0m;
+        var remarks = string.Join("; ", lc.CostLines.Where(c => c.CostType == part.Label && !string.IsNullOrWhiteSpace(c.Remarks)).Select(c => c.Remarks));
+        return $"{part.Label}{change} for Landed Cost {lc.DocNum}"
+               + (fc != 0 && lc.BaseLandedCostId == null ? $" ({lc.Currency} {fc:N2})" : "")
+               + (remarks.Length > 0 ? $": {remarks}" : "");
+    }
+
+    // Sets each item's price in the landed cost's price list to its warehouse price (quantity-weighted over
+    // its rows), in the price list's currency. Returns the price list's name, or null when none is chosen.
+    private async Task<string?> UpdatePriceListAsync(LandedCost lc, List<LandedCostItem> rows)
+    {
+        if (lc.PriceListId is not int plId) return null;
+        var list = await _db.Set<PriceList>().FirstOrDefaultAsync(p => p.Id == plId)
+                   ?? throw new InvalidOperationException("The price list chosen on this landed cost no longer exists.");
+        var cur = string.IsNullOrWhiteSpace(list.PrimaryCurrency) ? LocalCurrency : list.PrimaryCurrency.Trim().ToUpperInvariant();
+        decimal factor = cur == LocalCurrency ? 1m
+            : cur == lc.Currency && lc.ExchangeRate > 0 ? 1m / lc.ExchangeRate
+            : throw new InvalidOperationException($"Price list {list.Name} is in {cur}; it must be in {LocalCurrency} or the landed cost's currency.");
+
+        foreach (var g in rows.Where(r => r.Quantity > 0).GroupBy(r => r.ItemCode))
+        {
+            var price = Math.Round(g.Sum(r => r.WhsPrice * r.Quantity) / g.Sum(r => r.Quantity) * factor, 4);
+            var existing = await _db.Set<ItemPrice>().FirstOrDefaultAsync(p => p.PriceListId == plId && p.ItemCode == g.Key);
+            if (existing != null) { existing.UnitPrice = price; existing.UpdatedAt = DateTime.UtcNow; }
+            else _db.Set<ItemPrice>().Add(new ItemPrice { PriceListId = plId, ItemCode = g.Key, UnitPrice = price, CreatedAt = DateTime.UtcNow });
+        }
+        return $"price list {list.Name}";
     }
 
     // ══════════════════════════════════════════════════════════════
@@ -543,8 +671,23 @@ public class LandingCostController : ControllerBase
         lc.BillOfLadingNo = Trim(dto.BillOfLadingNo, 100);
         lc.TransportType  = Trim(dto.TransportType, 50);
         lc.JournalRemarks = Trim(dto.JournalRemarks, 254);
-        lc.ActualCustoms  = dto.ActualCustoms is decimal a ? Math.Round(a, 2) : null;
+        lc.Currency        = string.IsNullOrWhiteSpace(dto.Currency) ? LocalCurrency : dto.Currency.Trim().ToUpperInvariant();
+        lc.ExchangeRate    = lc.Currency == LocalCurrency ? 1m : Math.Round(dto.ExchangeRate ?? 0m, 6);
+        lc.ActualCustomsFC = dto.ActualCustoms is decimal a ? Math.Round(a, 2) : null;
+        lc.ActualCustoms   = lc.ActualCustomsFC is decimal fc ? Math.Round(fc * lc.ExchangeRate, 2) : null;
         lc.CustomsAffectsInventory = dto.CustomsAffectsInventory;
+        lc.BaseLandedCostId = dto.BaseLandedCostId > 0 ? dto.BaseLandedCostId : null;
+        lc.PriceListId      = dto.PriceListId > 0 ? dto.PriceListId : null;
+    }
+
+    // A correction keeps the earlier landed cost's broker and Customs Affects Inventory, so the difference is like for like.
+    private async Task InheritFromBase(LandedCost lc)
+    {
+        if (lc.BaseLandedCostId is not int b) return;
+        var earlier = await _db.Set<LandedCost>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == b);
+        if (earlier == null) return;
+        lc.VendorId = earlier.VendorId;
+        lc.CustomsAffectsInventory = earlier.CustomsAffectsInventory;
     }
 
     private record CustomsSettings(decimal? ActualCustoms, bool AffectsInventory, Dictionary<int, LandedCostItemOverride> Overrides);
@@ -564,14 +707,14 @@ public class LandingCostController : ControllerBase
     }
 
     // Cr each duty group's customs allocation account (default Inventory Offset / GR/IR) for its customs.
-    private static IEnumerable<(string, decimal)> CustomsCredits(IEnumerable<LandedCostItem> rows, Dictionary<string, DutyGroupEntity> groups, GLAccountDetermination gl)
+    private static IEnumerable<(string, decimal)> CustomsCredits(IEnumerable<(string? Group, decimal Value)> rows, Dictionary<string, DutyGroupEntity> groups, GLAccountDetermination gl)
     {
-        foreach (var g in rows.Where(r => r.CustomsValue != 0).GroupBy(r => r.CustomsGroup ?? ""))
+        foreach (var g in rows.Where(r => r.Value != 0).GroupBy(r => r.Group ?? ""))
         {
             var account = groups.GetValueOrDefault(g.Key)?.CustomsAllocationAccount ?? gl.InventoryOffset;
             if (string.IsNullOrWhiteSpace(account))
                 throw new InvalidOperationException($"Duty group '{g.Key}' has no customs allocation account and Inventory Offset (GR/IR clearing) is not set in GL Account Determination (KGLD).");
-            yield return (account!, g.Sum(r => r.CustomsValue));
+            yield return (account!, g.Sum(r => r.Value));
         }
     }
 
@@ -583,7 +726,7 @@ public class LandingCostController : ControllerBase
     }
 
     // Cost lines from the request, each taking its type's Allocation By unless the line names its own.
-    private async Task<List<LandedCostLine>> CostLinesFrom(LandedCostRequest dto)
+    private async Task<List<LandedCostLine>> CostLinesFrom(LandedCostRequest dto, decimal rate)
     {
         var names = dto.CostLines.Select(c => c.CostType).Distinct().ToList();
         var types = await _db.Set<CostTypeEntity>().Where(t => names.Contains(t.Name)).ToDictionaryAsync(t => t.Name);
@@ -592,7 +735,8 @@ public class LandingCostController : ControllerBase
             CostType     = c.CostType,
             AllocationBy = LandedCostAllocation.Canonical(c.AllocationBy)
                            ?? (types.TryGetValue(c.CostType, out var t) ? t.AllocationBy : LandedCostAllocation.CashValue),
-            Amount       = c.Amount,
+            AmountFC     = Math.Round(c.Amount, 2),
+            Amount       = Math.Round(c.Amount * rate, 2),
             IncludeForCustoms = c.IncludeForCustoms,
             Remarks      = Trim(c.Remarks, 500),
             CreatedAt    = DateTime.UtcNow,
@@ -732,6 +876,37 @@ public class LandingCostController : ControllerBase
         if (lc.ApInvoiceId is int apId)
             resp.ApInvoiceDocNum = await _db.Set<APInvoice.APInvoice>().Where(a => a.Id == apId).Select(a => a.DocNum).FirstOrDefaultAsync();
 
+        resp.TotalFC = lc.CostLines.Sum(c => c.AmountFC)
+                       + (lc.ActualCustomsFC ?? (lc.ExchangeRate > 0 ? Math.Round(resp.CustomsTotal / lc.ExchangeRate, 2) : 0m));
+
+        if (lc.BaseLandedCostId is int baseId)
+        {
+            var earlier = await _db.Set<LandedCost>().Include(x => x.CostLines).Include(x => x.Items).AsSplitQuery()
+                .FirstOrDefaultAsync(x => x.Id == baseId);
+            if (earlier != null)
+            {
+                resp.BaseLandedCostDocNum = earlier.DocNum;
+                resp.BaseTotal  = earlier.Total;
+                resp.Difference = resp.TotalCosts - earlier.Total;
+                var seen = new HashSet<string>();
+                foreach (var c in resp.CostLines)
+                    c.BaseAmount = seen.Add(c.CostType) ? earlier.CostLines.Where(x => x.CostType == c.CostType).Sum(x => x.Amount) : 0m;
+                var baseRows = earlier.Items.ToDictionary(i => i.GoodsReceiptPOLineId);
+                foreach (var i in resp.Items)
+                    i.BaseTotalCosts = baseRows.TryGetValue(i.GoodsReceiptPOLineId, out var b) ? b.AllocatedCost + b.CustomsValue : 0m;
+                var dropped = earlier.CostLines.Where(c => !seen.Contains(c.CostType)).GroupBy(c => c.CostType).ToList();
+                if (dropped.Count > 0 && lc.Status == "D")
+                    resp.Problems.Add($"Not on this correction (taken back to 0): {string.Join(", ", dropped.Select(g => $"{g.Key} {g.Sum(c => c.Amount):N2}"))}.");
+            }
+        }
+        var later = await _db.Set<LandedCost>().Where(x => x.BaseLandedCostId == lc.Id).OrderByDescending(x => x.Id)
+            .Select(x => new { x.Id, x.DocNum }).FirstOrDefaultAsync();
+        if (later != null) { resp.CorrectedById = later.Id; resp.CorrectedByDocNum = later.DocNum; }
+        if (lc.ApCreditNoteId is int cnId)
+            resp.ApCreditNoteDocNum = await _db.Set<APCreditNote.APCreditNote>().Where(a => a.Id == cnId).Select(a => a.DocNum).FirstOrDefaultAsync();
+        if (lc.PriceListId is int plId)
+            resp.PriceListName = await _db.Set<PriceList>().Where(p => p.Id == plId).Select(p => p.Name).FirstOrDefaultAsync();
+
         resp.Attachments = lc.Attachments.OrderBy(a => a.Id).Select(AttachmentOf).ToList();
         return resp;
     }
@@ -744,6 +919,8 @@ public class LandingCostController : ControllerBase
         BillOfLadingNo = lc.BillOfLadingNo, TransportType = lc.TransportType,
         JournalRemarks = lc.JournalRemarks ?? (lc.DocNum.Length > 0 ? LandedCostJournalService.DefaultJournalRemarks(lc.DocNum) : null),
         JournalEntryId = lc.JournalEntryId, ApInvoiceId = lc.ApInvoiceId,
+        Currency = lc.Currency, ExchangeRate = lc.ExchangeRate, ActualCustomsFC = lc.ActualCustomsFC,
+        BaseLandedCostId = lc.BaseLandedCostId, ApCreditNoteId = lc.ApCreditNoteId, PriceListId = lc.PriceListId,
         CreatedAt = lc.CreatedAt, UpdatedAt = lc.UpdatedAt,
         BaseDocs = lc.BaseDocs.Select(b => new LandedCostBaseDocResponse
         {
@@ -752,7 +929,7 @@ public class LandingCostController : ControllerBase
         }).ToList(),
         CostLines = lc.CostLines.OrderBy(c => c.Id).Select(c => new LandedCostLineResponse
         {
-            Id = c.Id, CostType = c.CostType, AllocationBy = c.AllocationBy, Amount = c.Amount, Remarks = c.Remarks,
+            Id = c.Id, CostType = c.CostType, AllocationBy = c.AllocationBy, Amount = c.Amount, AmountFC = c.AmountFC, Remarks = c.Remarks,
             IncludeForCustoms = c.IncludeForCustoms,
         }).ToList(),
     };
@@ -790,7 +967,41 @@ public class LandingCostController : ControllerBase
         if (receipts.Count != ids.Count) return "One or more Goods Receipt POs were not found.";
         var unposted = receipts.Where(r => r.Status != "O" && r.Status != "C").Select(r => r.DocNum).ToList();
         if (unposted.Count > 0) return $"{string.Join(", ", unposted)} {(unposted.Count == 1 ? "is" : "are")} not posted yet.";
-        var closed = receipts.Where(r => r.LandedCostClosed).Select(r => r.DocNum).ToList();
+        // Currency
+        var cur = string.IsNullOrWhiteSpace(dto.Currency) ? LocalCurrency : dto.Currency.Trim().ToUpperInvariant();
+        if (cur.Length != 3 || !cur.All(char.IsLetter)) return "Currency must be a 3-letter code such as CNY.";
+        if (cur != LocalCurrency && !(dto.ExchangeRate > 0))
+            return $"Enter the exchange rate: how many {LocalCurrency} one {cur} is worth.";
+
+        // Price list
+        if (dto.PriceListId > 0)
+        {
+            var pl = await _db.Set<PriceList>().FirstOrDefaultAsync(p => p.Id == dto.PriceListId);
+            if (pl == null) return "The price list was not found.";
+            var plCur = string.IsNullOrWhiteSpace(pl.PrimaryCurrency) ? LocalCurrency : pl.PrimaryCurrency.Trim().ToUpperInvariant();
+            if (plCur != LocalCurrency && plCur != cur)
+                return $"Price list {pl.Name} is in {plCur}; choose one in {LocalCurrency} or {cur}.";
+        }
+
+        // A correction of an earlier landed cost: same receipts, and only one open correction at a time.
+        bool correction = false;
+        if (dto.BaseLandedCostId > 0)
+        {
+            var earlier = await _db.Set<LandedCost>().Include(x => x.BaseDocs).FirstOrDefaultAsync(x => x.Id == dto.BaseLandedCostId);
+            if (earlier == null) return "The landed cost to correct was not found.";
+            if (earlier.Status != "O")
+                return earlier.Status == "D" ? $"{earlier.DocNum} is still a draft: edit it instead."
+                                             : $"{earlier.DocNum} was already corrected; base the correction on the latest landed cost.";
+            var other = await _db.Set<LandedCost>().Where(x => x.BaseLandedCostId == earlier.Id && x.Id != (currentId ?? 0))
+                .Select(x => x.DocNum).FirstOrDefaultAsync();
+            if (other != null) return $"{other} already corrects {earlier.DocNum}.";
+            var baseIds = earlier.BaseDocs.Select(b => b.GoodsReceiptPOId).OrderBy(x => x).ToList();
+            if (!ids.OrderBy(x => x).SequenceEqual(baseIds))
+                return $"A correction uses the same Goods Receipt POs as {earlier.DocNum}.";
+            correction = true;
+        }
+
+        var closed = correction ? new List<string>() : receipts.Where(r => r.LandedCostClosed).Select(r => r.DocNum).ToList();
         if (closed.Count > 0)
             return $"{string.Join(", ", closed)} {(closed.Count == 1 ? "is" : "are")} closed for landed costs. Open {(closed.Count == 1 ? "it" : "them")} for landed costs first if these costs are extra.";
 

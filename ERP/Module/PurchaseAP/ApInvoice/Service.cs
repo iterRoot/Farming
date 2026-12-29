@@ -194,44 +194,17 @@ public class APInvoiceJournalService : IAPInvoiceJournalService
 
     public const string LandedCostBaseType = "LandedCost";
 
-    // When every line bills the same posted Landed Cost (the invoice Post creates), its debit is the landed
-    // cost's own cost lines, each on its type's allocation account (Inventory Offset when the type has none).
-    // Null otherwise, or when the amounts don't match the invoice, so other invoices post as before.
+    // When every line bills the same posted Landed Cost (the invoice Post creates), its debit is what the
+    // landed cost bills, per allocation account (only the difference for a landed cost that corrects an
+    // earlier one). Null otherwise, or when the amounts don't match the invoice, so other invoices post as before.
     private List<PurchaseAmount>? LandedCostBillAmounts(APInvoice invoice, GLAccountDetermination gl, decimal net)
     {
         if (invoice.Items.Count == 0 || !invoice.Items.All(IsBilledLandedCost)) return null;
         var ids = invoice.Items.Select(l => l.BaseEntry!.Value).Distinct().ToList();
         if (ids.Count != 1) return null;
 
-        var costs = _db.Set<LandingCost.LandedCostLine>().Where(c => c.LandedCostId == ids[0]).ToList();
-        // Customs on the landed cost, per duty group (each clears its own customs allocation account).
-        var customs = _db.Set<LandingCost.LandedCostItem>().Where(i => i.LandedCostId == ids[0] && i.CustomsValue != 0)
-            .Select(i => new { i.CustomsGroup, i.CustomsValue }).ToList();
-        if (costs.Sum(c => c.Amount) + customs.Sum(c => c.CustomsValue) != net || (costs.Count == 0 && customs.Count == 0)) return null;
-
-        var names = costs.Select(c => c.CostType).Distinct().ToList();
-        var own = _db.Set<LandedCostType.LandedCostType>().Where(t => names.Contains(t.Name))
-            .ToDictionary(t => t.Name, t => t.AllocationAccount);
-
-        var result = new List<PurchaseAmount>();
-        foreach (var g in costs.GroupBy(c => own.TryGetValue(c.CostType, out var a) && !string.IsNullOrWhiteSpace(a) ? a! : gl.InventoryOffset))
-        {
-            if (string.IsNullOrWhiteSpace(g.Key))
-                throw new InvalidOperationException("Inventory Offset (GR/IR clearing) account not set in GL Account Determination (KGLD), and the landed cost type has no allocation account.");
-            result.Add(new PurchaseAmount("Landed Costs Allocation", g.Key!, g.Sum(c => c.Amount)));
-        }
-        if (customs.Count > 0)
-        {
-            var groupCodes = customs.Select(c => c.CustomsGroup).Where(c => c != null).Distinct().ToList();
-            var groups = _db.Set<Inventory.DutyGroups.DutyGroup>().Where(d => groupCodes.Contains(d.Code))
-                .ToDictionary(d => d.Code, d => d.CustomsAllocationAccount);
-            foreach (var g in customs.GroupBy(c => c.CustomsGroup != null && groups.TryGetValue(c.CustomsGroup, out var a) && !string.IsNullOrWhiteSpace(a) ? a! : gl.InventoryOffset))
-            {
-                if (string.IsNullOrWhiteSpace(g.Key))
-                    throw new InvalidOperationException("Inventory Offset (GR/IR clearing) account not set in GL Account Determination (KGLD), and the duty group has no customs allocation account.");
-                result.Add(new PurchaseAmount("Customs Allocation", g.Key!, g.Sum(c => c.CustomsValue)));
-            }
-        }
-        return result;
+        var parts = LandingCost.LandedCostBilling.Parts(_db, gl, ids[0]);
+        if (parts.Count == 0 || parts.Sum(p => p.Amount) != net) return null;
+        return LandingCost.LandedCostBilling.Amounts(parts);
     }
 }

@@ -105,7 +105,10 @@ public class APCreditNoteJournalService : IAPCreditNoteJournalService
                 : stockValues.ContainsKey(l) ? PurchaseLineRole.Inventory : PurchaseLineRole.Expense,
             FromReturn(l) ? PurchaseLineAccounts.ClearingValueOf(returned, l.BaseEntry, l.ItemCode, l.Quantity) : null,
             stockValues.TryGetValue(l, out var value) ? value : null)).ToList();
-        PurchaseLineAccounts.AddLines(je, accounts.Split(gl, netExpense, lines), debit: false, ref lineNum, creditNote.DocNum);
+        // A broker's credit memo for a landed cost that lowered the costs credits each allocation account
+        // (what the landed cost debited back) instead of going through the usual line roles.
+        var landed = LandedCostCreditAmounts(creditNote, gl, netExpense);
+        PurchaseLineAccounts.AddLines(je, landed ?? accounts.Split(gl, netExpense, lines), debit: false, ref lineNum, creditNote.DocNum);
 
         // Cr Input VAT — reverse the tax, only when there is tax
         if (taxAmount > 0)
@@ -148,5 +151,19 @@ public class APCreditNoteJournalService : IAPCreditNoteJournalService
 
         _db.Set<JournalEntry>().Add(je);
         return je;
+    }
+
+    // When every line credits the same landed cost correction (the credit memo its Post creates): its credits
+    // are that correction's decreases, per allocation account. Null otherwise, so other credit memos post as before.
+    private List<PurchaseAmount>? LandedCostCreditAmounts(APCreditNote creditNote, GLAccountDetermination gl, decimal net)
+    {
+        if (creditNote.Items.Count == 0 || !creditNote.Items.All(l => l.BaseEntry.HasValue
+                && string.Equals(l.BaseType, APInvoice.APInvoiceJournalService.LandedCostBaseType, StringComparison.OrdinalIgnoreCase))) return null;
+        var ids = creditNote.Items.Select(l => l.BaseEntry!.Value).Distinct().ToList();
+        if (ids.Count != 1) return null;
+
+        var parts = LandingCost.LandedCostBilling.Parts(_db, gl, ids[0]);
+        if (parts.Count == 0 || -parts.Sum(p => p.Amount) != net) return null;
+        return LandingCost.LandedCostBilling.Amounts(parts).Select(a => a with { Amount = -a.Amount }).ToList();
     }
 }

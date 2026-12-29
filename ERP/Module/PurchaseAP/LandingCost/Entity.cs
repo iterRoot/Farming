@@ -19,7 +19,7 @@ public class LandedCost : AuditableEntity
     public string    DocNum      { get; set; } = "";
     public DateTime? PostingDate { get; set; }
     public DateTime? DocDate     { get; set; }
-    public string    Status      { get; set; } = "D";   // D=Draft, O=Posted
+    public string    Status      { get; set; } = "D";   // D=Draft, O=Posted, C=Closed (a later landed cost corrected it)
 
     public DateTime? DueDate     { get; set; }           // due date of the broker's bill
 
@@ -50,6 +50,20 @@ public class LandedCost : AuditableEntity
     public bool      CustomsAffectsInventory { get; set; } = true;
     public decimal   CustomsTotal            { get; set; }   // customs actually charged, snapshot at Post
 
+    // Currency: cost lines and actual customs are entered in Currency; 1 Currency = ExchangeRate in local
+    // currency (USD). Everything is allocated and posted in local currency.
+    public string    Currency        { get; set; } = "USD";
+    public decimal   ExchangeRate    { get; set; } = 1m;
+    public decimal?  ActualCustomsFC { get; set; }   // actual customs as entered, in Currency
+
+    // A landed cost based on an earlier posted one (its final amounts): posting it posts only the
+    // difference, and closes the earlier one.
+    public int?      BaseLandedCostId { get; set; }
+    public int?      ApCreditNoteId   { get; set; }   // broker's credit memo when the correction lowers the costs
+
+    // Price list updated with each item's warehouse price when it posts.
+    public int?      PriceListId      { get; set; }
+
     public ICollection<LandedCostBaseDoc>    BaseDocs    { get; set; } = new List<LandedCostBaseDoc>();
     public ICollection<LandedCostLine>       CostLines   { get; set; } = new List<LandedCostLine>();
     public ICollection<LandedCostItem>       Items       { get; set; } = new List<LandedCostItem>();
@@ -79,7 +93,8 @@ public class LandedCostLine : AuditableEntity
 
     public string  CostType     { get; set; } = "Freight";  // a LandedCostType's Name
     public string  AllocationBy { get; set; } = LandedCostType.LandedCostAllocation.CashValue;  // defaults from the type
-    public decimal Amount       { get; set; }
+    public decimal Amount       { get; set; }   // local currency (USD)
+    public decimal AmountFC     { get; set; }   // as entered, in the landed cost's currency
     public bool    IncludeForCustoms { get; set; }   // counted in the customs value (FOB + included costs)
     public string? Remarks      { get; set; }
 }
@@ -163,6 +178,10 @@ public class LandedCostConfig : IEntityTypeConfiguration<LandedCost>
         b.Property(x => x.ActualCustoms).HasPrecision(18, 2);
         b.Property(x => x.CustomsTotal).HasPrecision(18, 2);
         b.Property(x => x.CustomsAffectsInventory).HasDefaultValue(true);
+        b.Property(x => x.Currency).HasMaxLength(10).IsRequired().HasDefaultValue("USD");
+        b.Property(x => x.ExchangeRate).HasPrecision(18, 6).HasDefaultValue(1m);
+        b.Property(x => x.ActualCustomsFC).HasPrecision(18, 2);
+        b.HasIndex(x => x.BaseLandedCostId);
 
         b.HasOne(x => x.Vendor)
          .WithMany()
@@ -189,7 +208,7 @@ public class LandedCostConfig : IEntityTypeConfiguration<LandedCost>
          .HasForeignKey(x => x.LandedCostId)
          .OnDelete(DeleteBehavior.Cascade);
 
-        b.HasCheckConstraint("CK_LandedCost_Status", "\"Status\" IN ('D','O')");
+        b.HasCheckConstraint("CK_LandedCost_Status", "\"Status\" IN ('D','O','C')");
     }
 }
 
@@ -219,6 +238,7 @@ public class LandedCostLineConfig : IEntityTypeConfiguration<LandedCostLine>
         b.Property(x => x.CostType).HasMaxLength(100).IsRequired();
         b.Property(x => x.AllocationBy).HasMaxLength(30).IsRequired().HasDefaultValue(LandedCostType.LandedCostAllocation.CashValue);
         b.Property(x => x.Amount).HasPrecision(18, 2);
+        b.Property(x => x.AmountFC).HasPrecision(18, 2);
         b.Property(x => x.Remarks).HasMaxLength(500);
     }
 }

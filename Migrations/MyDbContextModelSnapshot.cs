@@ -19339,7 +19339,17 @@ namespace Kamnttra.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
 
+                    b.Property<decimal?>("ActualCustomsFC")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<int?>("ApCreditNoteId")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("ApInvoiceId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("BaseLandedCostId")
                         .HasColumnType("integer");
 
                     b.Property<string>("BillOfLadingNo")
@@ -19351,6 +19361,13 @@ namespace Kamnttra.Migrations
 
                     b.Property<Guid?>("CreatedBy")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("USD");
 
                     b.Property<bool>("CustomsAffectsInventory")
                         .ValueGeneratedOnAdd()
@@ -19378,6 +19395,12 @@ namespace Kamnttra.Migrations
                     b.Property<DateTime?>("DueDate")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<decimal>("ExchangeRate")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)")
+                        .HasDefaultValue(1m);
+
                     b.Property<string>("FileNo")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
@@ -19397,6 +19420,9 @@ namespace Kamnttra.Migrations
 
                     b.Property<DateTime?>("PostingDate")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("PriceListId")
+                        .HasColumnType("integer");
 
                     b.Property<string>("Reference")
                         .HasMaxLength(100)
@@ -19430,11 +19456,13 @@ namespace Kamnttra.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("BaseLandedCostId");
+
                     b.HasIndex("VendorId");
 
                     b.ToTable("KLDC", null, t =>
                         {
-                            t.HasCheckConstraint("CK_LandedCost_Status", "\"Status\" IN ('D','O')");
+                            t.HasCheckConstraint("CK_LandedCost_Status", "\"Status\" IN ('D','O','C')");
                         });
                 });
 
@@ -19702,6 +19730,10 @@ namespace Kamnttra.Migrations
                         .HasDefaultValue("CashValue");
 
                     b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("AmountFC")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
 
