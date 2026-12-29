@@ -51,15 +51,20 @@ public class GoodsReceiptPOJournalService : IGoodsReceiptPOJournalService
 
         // Standard-cost items are carried at their standard: what was paid above (or below)
         // it is a price difference, not inventory.
-        var codes = receipt.Lines.Select(l => l.ItemCode).Where(c => c != null).Distinct().ToList();
+        // Each line is valued at its net unit cost (after line and header discounts), the same cost the
+        // stock ledger receives it at, and its share of the goods value is weighed by its net line value.
+        var lines     = receipt.Lines.ToList();
+        var unitCosts = PurchaseLineCost.UnitCosts(goodsValue, lines.Select(l => (l.Quantity, l.Price, l.Total)).ToList());
+        var weights   = lines.Select(l => Math.Max(0m, PurchaseLineCost.LineValue(l.Quantity, l.Price, l.Total))).ToList();
+        var codes = lines.Select(l => l.ItemCode).Where(c => c != null).Distinct().ToList();
         var stdItems = _db.Set<ItemsMaster>()
             .Where(i => codes.Contains(i.ItemCode)).AsEnumerable().Where(PurchaseLineAccounts.IsStocked)
             .ToDictionary(i => i.ItemCode, i => (i.ValuationMethod, i.ItemCost));
-        var variance = Math.Round(receipt.Lines.Sum(l =>
+        var variance = Math.Round(lines.Select((l, i) =>
             l.ItemCode != null && stdItems.TryGetValue(l.ItemCode, out var it)
             && Valuation.Of(it.ValuationMethod) == Valuation.Standard && it.ItemCost > 0
-                ? (l.Price - it.ItemCost) * l.Quantity
-                : 0m), 2);
+                ? (unitCosts[i] - it.ItemCost) * l.Quantity
+                : 0m).Sum(), 2);
         // Lines copied from an AP Reserve Invoice were already put on GR/IR by that invoice, at its
         // price. Clear exactly that, so nothing is left in GR/IR when this receipt's value differs;
         // the gap is a price difference. (Inventory stays at this receipt's value, as the stock
@@ -67,13 +72,13 @@ public class GoodsReceiptPOJournalService : IGoodsReceiptPOJournalService
         var accounts   = new PurchaseLineAccounts(_db, _resolver);
         var reserved   = accounts.ReserveUnitValues(receipt.Lines
             .Where(l => PurchaseLineAccounts.IsFromReserveInvoice(l.BaseEntry, l.BaseType)).Select(l => l.BaseEntry));
-        var weightSum  = receipt.Lines.Sum(l => l.Quantity * l.Price);
+        var weightSum  = weights.Sum();
 
         // Services and non-stock items don't go into stock. A reserve invoice posts them straight to
         // Purchase Expense, so receiving them afterwards has nothing left to record.
         bool AlreadyExpensed(GoodsReceiptPOLine l) =>
             PurchaseLineAccounts.IsFromReserveInvoice(l.BaseEntry, l.BaseType) && l.ItemCode != null && !stdItems.ContainsKey(l.ItemCode);
-        var skippedWeight = receipt.Lines.Where(AlreadyExpensed).Sum(l => l.Quantity * l.Price);
+        var skippedWeight = lines.Select((l, i) => AlreadyExpensed(l) ? weights[i] : 0m).Sum();
         if (skippedWeight > 0)
         {
             goodsValue -= Math.Round(goodsValue * skippedWeight / weightSum, 2);
@@ -82,15 +87,17 @@ public class GoodsReceiptPOJournalService : IGoodsReceiptPOJournalService
                 throw new InvalidOperationException(
                     $"Cannot post Goods Receipt PO {receipt.DocNum}: it only has services that were already expensed by their A/P Reserve Invoice.");
         }
-        var posted     = receipt.Lines.Where(l => !AlreadyExpensed(l)).ToList();
-        var expensed   = accounts.NonStockShare(gl, goodsValue, posted.Select(l => (l.ItemCode, l.Quantity * l.Price)));
+        var expensed   = accounts.NonStockShare(gl, goodsValue,
+            lines.Select((l, i) => (l.ItemCode, Weight: AlreadyExpensed(l) ? 0m : weights[i])));
         var stockValue = goodsValue - variance - expensed.Sum(e => e.Amount);   // what goes into Inventory
         var reserveGap = 0m;
-        foreach (var l in posted.Where(l => PurchaseLineAccounts.IsFromReserveInvoice(l.BaseEntry, l.BaseType)))
+        for (var i = 0; i < lines.Count; i++)
         {
+            var l = lines[i];
+            if (AlreadyExpensed(l) || !PurchaseLineAccounts.IsFromReserveInvoice(l.BaseEntry, l.BaseType)) continue;
             var invoiced = PurchaseLineAccounts.ClearingValueOf(reserved, l.BaseEntry, l.ItemCode, l.Quantity);
             if (invoiced == null || weightSum <= 0) continue;
-            reserveGap += Math.Round(goodsValue * l.Quantity * l.Price / weightSum, 2) - invoiced.Value;
+            reserveGap += Math.Round(goodsValue * weights[i] / weightSum, 2) - invoiced.Value;
         }
         var clearingValue = goodsValue - reserveGap;     // what GR/IR is credited with
         var priceDiff     = variance - reserveGap;       // Dr when positive, Cr when negative
@@ -195,8 +202,9 @@ public class GoodsReceiptPOJournalService : IGoodsReceiptPOJournalService
 
         // Inventory is debited on each line's item-group account when an override is set.
         GLAccountResolver.SplitLine(je, l => l.AccountName == "Inventory",
-            _resolver.SplitByItemGroup("InventoryAccount", inventoryCode, stockValue, receipt.Lines
-                .Where(l => l.ItemCode != null && stdItems.ContainsKey(l.ItemCode)).Select(l => (l.ItemCode, l.Quantity * l.Price))));
+            _resolver.SplitByItemGroup("InventoryAccount", inventoryCode, stockValue, lines
+                .Select((l, i) => (l.ItemCode, Weight: weights[i]))
+                .Where(x => x.ItemCode != null && stdItems.ContainsKey(x.ItemCode))));
 
         var totalDr = je.Lines.Sum(l => l.Debit);
         var totalCr = je.Lines.Sum(l => l.Credit);

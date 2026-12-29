@@ -299,7 +299,7 @@ public class GoodsReceiptPOController : ControllerBase
 
     /// <summary>
     /// Creates the Goods Receipt PO's Journal Entry and posts stock in for
-    /// every line at the default warehouse, at the line's price. Shared by
+    /// every line at the default warehouse, at its net unit cost. Shared by
     /// Create (non-draft) and Post (draft → open) so both post identically.
     /// </summary>
     private async Task<(JournalEntry je, int? jeId, string? jeNo)> PostGoodsReceiptAsync(GoodsReceiptPO gr, BPEntity vendor)
@@ -309,11 +309,18 @@ public class GoodsReceiptPOController : ControllerBase
 
         var whsCode = await _inventoryPosting.GetDefaultWarehouseCodeAsync();
         var stockDate = gr.PostingDate ?? gr.DocDate ?? DateTime.UtcNow;
+        // Stock comes in at what the journal entry debited Inventory with: each line's share of the
+        // net value (after line and header discounts), not its list price. Services move no stock.
         var stocked = await _inventoryPosting.StockedItemsAsync(gr.Lines.Select(l => l.ItemCode));
-        foreach (var line in gr.Lines.Where(l => stocked.Contains(l.ItemCode ?? "")))   // services move no stock
+        var lines = gr.Lines.ToList();
+        var unitCosts = PurchaseLineCost.UnitCosts(gr.Total - gr.TaxAmount,
+            lines.Select(l => (l.Quantity, l.Price, l.Total)).ToList());
+        for (var i = 0; i < lines.Count; i++)
         {
+            var line = lines[i];
+            if (!stocked.Contains(line.ItemCode ?? "")) continue;   // services move no stock
             await _inventoryPosting.PostInAsync(
-                line.ItemCode!, whsCode, line.Quantity, line.Price,
+                line.ItemCode!, whsCode, line.Quantity, unitCosts[i],
                 "Goods Receipt PO", "GoodsReceiptPO", gr.Id, gr.DocNum, stockDate,
                 vendor.Code, vendor.CardName, batches: line.Batches);
         }

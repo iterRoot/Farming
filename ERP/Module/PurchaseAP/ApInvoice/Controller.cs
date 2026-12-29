@@ -240,11 +240,19 @@ public class APInvoiceController : ControllerBase
         // Purchase Expense), so only stock items not already received move into stock here.
         var codes = inv.Items.Select(l => l.ItemCode).Distinct().ToList();
         var stocked = await _db.Set<ItemsMaster>().Where(i => codes.Contains(i.ItemCode)).ToListAsync();
-        foreach (var line in inv.Items.Where(l => !IsBasedOnGoodsReceipt(l)
-                     && PurchaseLineAccounts.IsStocked(stocked.FirstOrDefault(i => i.ItemCode == l.ItemCode))))
+        // Stock comes in at what the journal entry debited Inventory with: each line's share of the
+        // net value (after line and header discounts), not its list price.
+        var lines = inv.Items.ToList();
+        var unitCosts = PurchaseLineCost.UnitCosts(inv.Total - inv.TaxAmount,
+            lines.Select(l => (l.Quantity, l.Price, l.Total)).ToList());
+        for (var i = 0; i < lines.Count; i++)
         {
+            var line = lines[i];
+            if (IsBasedOnGoodsReceipt(line)
+                || !PurchaseLineAccounts.IsStocked(stocked.FirstOrDefault(it => it.ItemCode == line.ItemCode)))
+                continue;
             await _inventoryPosting.PostInAsync(
-                line.ItemCode!, line.WhsCode!, line.Quantity, line.Price,
+                line.ItemCode!, line.WhsCode!, line.Quantity, unitCosts[i],
                 "AP Invoice", "ApInvoice", inv.Id, inv.DocNum, stockDate,
                 vendor.Code, vendor.CardName, batches: line.Batches);
         }

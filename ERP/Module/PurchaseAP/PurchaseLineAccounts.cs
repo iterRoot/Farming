@@ -68,8 +68,8 @@ public class PurchaseLineAccounts
 
     /// <summary>
     /// What each Goods Receipt PO put on GR/IR per unit, by (receipt id, item code): its net value
-    /// (total less tax, so the header discount is in it) shared across its lines by quantity × price,
-    /// as its journal entry does.
+    /// (total less tax, so the header discount is in it) shared across its lines by net line value,
+    /// as its journal entry and stock posting do.
     /// </summary>
     public Dictionary<(int Doc, string Item), decimal> ReceiptUnitValues(IEnumerable<int?> receiptIds)
     {
@@ -77,9 +77,10 @@ public class PurchaseLineAccounts
         if (ids.Count == 0) return new();
         return _db.Set<GRPOEntity>().Where(r => ids.Contains(r.Id))
             .Select(r => new { r.Id, Value = r.Total - r.TaxAmount,
-                               Lines = r.Lines.Select(l => new { l.ItemCode, l.Quantity, Weight = l.Quantity * l.Price }).ToList() })
+                               Lines = r.Lines.Select(l => new { l.ItemCode, l.Quantity, l.Price, l.Total }).ToList() })
             .AsEnumerable()
-            .SelectMany(r => UnitValues(r.Id, r.Value, r.Lines.Select(l => (l.ItemCode, l.Quantity, l.Weight))))
+            .SelectMany(r => UnitValues(r.Id, r.Value,
+                r.Lines.Select(l => (l.ItemCode, l.Quantity, PurchaseLineCost.LineValue(l.Quantity, l.Price, l.Total)))))
             .ToDictionary(x => x.Key, x => x.Value);
     }
 
@@ -164,8 +165,9 @@ public class PurchaseLineAccounts
     /// </summary>
     public List<PurchaseAmount> Split(GLAccountDetermination gl, decimal net, IReadOnlyList<PurchaseLine> lines)
     {
-        var weighted = lines.Select(l => (Line: l, Weight: l.Total != 0 ? l.Total : l.Quantity * l.Price))
+        var weighted = lines.Select(l => (Line: l, Weight: PurchaseLineCost.LineValue(l.Quantity, l.Price, l.Total)))
                             .Where(x => x.Weight > 0).ToList();
+        var weightSum = weighted.Sum(x => x.Weight);
 
         // Nothing to weigh by (no lines, or all zero): post it as before, to Purchase Expense.
         var shares = weighted.Count == 0
@@ -227,11 +229,13 @@ public class PurchaseLineAccounts
 
             // Standard-cost items are carried at their standard (the stock ledger does the same):
             // what was paid above or below it is a price difference, as on a Goods Receipt PO.
+            // What was paid is the line's share of the net value (after line and header discounts),
+            // the same cost the stock ledger receives it at, not its list price.
             var items = Items(stockLines.Select(x => x.Line.ItemCode));
             var variance = Math.Round(stockLines.Sum(x =>
                 x.Line.ItemCode != null && items.TryGetValue(x.Line.ItemCode, out var it)
                 && Valuation.Of(it.ValuationMethod) == Valuation.Standard && it.ItemCost > 0
-                    ? (x.Line.Price - it.ItemCost) * x.Line.Quantity
+                    ? net * x.Weight / weightSum - it.ItemCost * x.Line.Quantity
                     : 0m), 2);
             if (variance != 0)
             {
